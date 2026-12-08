@@ -687,46 +687,46 @@ export const getPublicDiscussionsService = async (email) => {
     const userId = user ? user.UserID : null;
     console.log("📌 userId:", userId);
 
-<<<<<<< HEAD
-   const discussions = await CommunityDiscussion.findAll({
-  where: {
-    delStatus: { [Op.or]: [0, null] },
-    Reference: 0,
 
-    [Op.or]: [
-      // Public discussions - everyone can see
-      {
-        "$visibilityRef.ddValue$": "Public",
-      },
+//    const discussions = await CommunityDiscussion.findAll({
+//   where: {
+//     delStatus: { [Op.or]: [0, null] },
+//     Reference: 0,
 
-      // Private discussions - only owner can see
-      {
-        UserID: userId,
-        "$visibilityRef.ddValue$": "Private",
-      },
-    ],
-  },
+//     [Op.or]: [
+//       // Public discussions - everyone can see
+//       {
+//         "$visibilityRef.ddValue$": "Public",
+//       },
 
-  include: [
-    {
-      model: User,
-      attributes: ["UserID", "Name", "ProfilePicture"],
-    },
-    {
-      model: TableDDReference,
-      as: "visibilityRef",
-      required: true,
-      where: {
-        ddCategory: "Privacy",
-        delStatus: { [Op.or]: [0, null] },
-      },
-      attributes: ["idCode", "ddValue"],
-    },
-  ],
+//       // Private discussions - only owner can see
+//       {
+//         UserID: userId,
+//         "$visibilityRef.ddValue$": "Private",
+//       },
+//     ],
+//   },
 
-  order: [["AddOnDt", "DESC"]],
-});
-=======
+//   include: [
+//     {
+//       model: User,
+//       attributes: ["UserID", "Name", "ProfilePicture"],
+//     },
+//     {
+//       model: TableDDReference,
+//       as: "visibilityRef",
+//       required: true,
+//       where: {
+//         ddCategory: "Privacy",
+//         delStatus: { [Op.or]: [0, null] },
+//       },
+//       attributes: ["idCode", "ddValue"],
+//     },
+//   ],
+
+//   order: [["AddOnDt", "DESC"]],
+// });
+
     const discussions = await CommunityDiscussion.findAll({
       where: {
         delStatus: { [Op.or]: [0, null] },
@@ -765,7 +765,7 @@ export const getPublicDiscussionsService = async (email) => {
 
       order: [["AddOnDt", "DESC"]],
     });
->>>>>>> 8dff76faf7f136438ac3c14a51ab8de9593020f6
+
 
     console.log("✅ Discussions fetched:", discussions.length);
 
@@ -993,7 +993,6 @@ export const updateDiscussionService = async (userId, payload) => {
   // 🔹 Step 3: Lookup visibility
   let visibilityId = null;
   if (visibility) {
-<<<<<<< HEAD
    const visibilityRef = await TableDDReference.findOne({
   where: {
     idCode: visibility,
@@ -1004,17 +1003,6 @@ export const updateDiscussionService = async (userId, payload) => {
 
 visibilityId = visibilityRef ? visibilityRef.idCode : null;
     
-=======
-    const visibilityRef = await TableDDReference.findOne({
-      where: {
-        idCode: visibility,
-        ddCategory: "Privacy",
-        [Op.or]: [{ delStatus: 0 }, { delStatus: null }],
-      },
-    });
-
-    visibilityId = visibilityRef ? visibilityRef.idCode : null;
->>>>>>> 8dff76faf7f136438ac3c14a51ab8de9593020f6
   }
 
   // 🔹 Step 4: Update discussion

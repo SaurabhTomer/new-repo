@@ -904,7 +904,7 @@ const PublicBlogModal = ({
                 transition={{ delay: 0.4 }}
                 className="prose prose-sm lg:prose-lg max-w-none mb-6 lg:mb-8"
               >
-<<<<<<< HEAD
+
                <div
   className="blog-content text-gray-700 leading-relaxed space-y-4 lg:space-y-6"
   style={{
@@ -920,7 +920,7 @@ const PublicBlogModal = ({
                   }}
                   dangerouslySetInnerHTML={{ __html: content }}
                 />
->>>>>>> 8dff76faf7f136438ac3c14a51ab8de9593020f6
+
               </motion.div>
 
               {/* Footer */}
