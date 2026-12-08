@@ -8,6 +8,7 @@ import {
   FaPoll,
   FaTrash,
   FaQuestionCircle,
+  FaMedal,
 } from "react-icons/fa";
 import { GoCommentDiscussion } from "react-icons/go";
 import {
@@ -57,6 +58,7 @@ const UserProfile = (props) => {
   const [discussionToEdit, setDiscussionToEdit] = useState(null);
   const [localUser, setLocalUser] = useState(user); // Add local user state
   const [queries, setQueries] = useState([]);
+  const [allowedPages, setAllowedPages] = useState([]);
   // Sync localUser with context user
   useEffect(() => {
     if (user) {
@@ -86,6 +88,41 @@ const UserProfile = (props) => {
       setProfileImage(null);
     }
   }, [localUser, BASE_URL]);
+
+  useEffect(() => {
+    const fetchUserPageAccess = async () => {
+      if (!userToken) {
+        setAllowedPages([]);
+        return;
+      }
+
+      try {
+        const result = await fetchData(
+          "user/pages-by-role",
+          "GET",
+          {},
+          {
+            "auth-token": userToken,
+          },
+        );
+
+        if (result?.success) {
+          setAllowedPages(result.data || []);
+        } else {
+          setAllowedPages([]);
+        }
+      } catch (error) {
+        console.error("Failed to load user page permissions:", error);
+        setAllowedPages([]);
+      }
+    };
+
+    fetchUserPageAccess();
+  }, [userToken, fetchData]);
+
+  const hasPageAccess = (pageId) => {
+    return allowedPages.some((page) => Number(page.PageID) === Number(pageId));
+  };
 
   const stripHtmlTags = (html) => {
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -170,21 +207,27 @@ const UserProfile = (props) => {
   };
 
   const handleLogout = () => {
-    Swal.fire({
-      title: "Are you sure you want to log out?",
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonColor: "#3085d6",
-      cancelButtonColor: "#d33",
-      confirmButtonText: "Yes",
-    }).then((result) => {
-      if (result.isConfirmed) {
-        Cookies.remove("userToken");
-        setUserToken(null);
-        navigate("/");
-      }
-    });
-  };
+  Swal.fire({
+    title: "Are you sure you want to log out?",
+    icon: "question",
+    showCancelButton: true,
+    confirmButtonColor: "#3085d6",
+    cancelButtonColor: "#d33",
+    confirmButtonText: "Yes",
+  }).then((result) => {
+    if (result.isConfirmed) {
+      Cookies.remove("userToken");
+
+      localStorage.clear();
+      sessionStorage.clear();
+
+      setUserToken(null);
+      setUser(null);
+
+      navigate("/");
+    }
+  });
+};
 
   const closeModal = () => {
     setModalIsOpen(false);
@@ -383,7 +426,7 @@ const UserProfile = (props) => {
 
         {/* Action */}
         <button
-          onClick={() => navigate("/login")}
+          onClick={() => navigate("/SignInn")}
           className="w-full py-3 rounded-full bg-gradient-to-r from-DGXblue to-DGXgreen text-white font-semibold shadow-lg hover:shadow-xl hover:scale-[1.02] transition-all duration-300"
         >
           Continue to Login
@@ -436,67 +479,76 @@ const UserProfile = (props) => {
             <div className="bg-DGXwhite rounded-lg shadow-xl p-4 border border-DGXgreen">
               <ul className="space-y-2">
                 {/* My Discussions */}
-                {/* <li>
-                  <div
-                    className={`flex items-center p-3 rounded-lg cursor-pointer ${
-                      activeTab === "posts"
-                        ? "bg-DGXgreen/40"
-                        : "hover:bg-gray-100"
-                    }`}
-                    onClick={() => setActiveTab("posts")}
-                  >
-                    <GoCommentDiscussion className="mr-3 text-lg md:text-xl" />
-                    <span
-                      className={`text-sm md:text-base ${
-                        activeTab === "posts" ? "text-DGXblue font-bold" : ""
+                {hasPageAccess(2) && (
+                  <li>
+                    <div
+                      className={`flex items-center p-3 rounded-lg cursor-pointer ${
+                        activeTab === "posts"
+                          ? "bg-DGXgreen/40"
+                          : "hover:bg-gray-100"
                       }`}
+                      onClick={() => setActiveTab("posts")}
                     >
-                      My Discussions
-                    </span>
-                  </div>
-                </li> */}
+                      <GoCommentDiscussion className="mr-3 text-lg md:text-xl" />
+
+                      <span
+                        className={`text-sm md:text-base ${
+                          activeTab === "posts" ? "text-DGXblue font-bold" : ""
+                        }`}
+                      >
+                        My Discussions
+                      </span>
+                    </div>
+                  </li>
+                )}
 
                 {/* My Events */}
-                {/* <li>
-                  <div
-                    className={`flex items-center p-3 rounded-lg cursor-pointer ${
-                      activeTab === "events"
-                        ? "bg-DGXgreen/40"
-                        : "hover:bg-gray-100"
-                    }`}
-                    onClick={() => setActiveTab("events")}
-                  >
-                    <MdEventAvailable className="mr-3 text-lg md:text-xl" />
-                    <span
-                      className={`text-sm md:text-base ${
-                        activeTab === "events" ? "text-DGXblue font-bold" : ""
+                {hasPageAccess(3) && (
+                  <li>
+                    <div
+                      className={`flex items-center p-3 rounded-lg cursor-pointer ${
+                        activeTab === "events"
+                          ? "bg-DGXgreen/40"
+                          : "hover:bg-gray-100"
                       }`}
+                      onClick={() => setActiveTab("events")}
                     >
-                      My Events
-                    </span>
-                  </div>
-                </li> */}
+                      <MdEventAvailable className="mr-3 text-lg md:text-xl" />
+
+                      <span
+                        className={`text-sm md:text-base ${
+                          activeTab === "events" ? "text-DGXblue font-bold" : ""
+                        }`}
+                      >
+                        My Events
+                      </span>
+                    </div>
+                  </li>
+                )}
 
                 {/* My Blogs */}
-                {/* <li>
-                  <div
-                    className={`flex items-center p-3 rounded-lg cursor-pointer ${
-                      activeTab === "blogs"
-                        ? "bg-DGXgreen/40"
-                        : "hover:bg-gray-100"
-                    }`}
-                    onClick={() => setActiveTab("blogs")}
-                  >
-                    <LiaBlogSolid className="mr-3 text-lg md:text-xl" />
-                    <span
-                      className={`text-sm md:text-base ${
-                        activeTab === "blogs" ? "text-DGXblue font-bold" : ""
+                {hasPageAccess(4) && (
+                  <li>
+                    <div
+                      className={`flex items-center p-3 rounded-lg cursor-pointer ${
+                        activeTab === "blogs"
+                          ? "bg-DGXgreen/40"
+                          : "hover:bg-gray-100"
                       }`}
+                      onClick={() => setActiveTab("blogs")}
                     >
-                      My Blogs
-                    </span>
-                  </div>
-                </li> */}
+                      <LiaBlogSolid className="mr-3 text-lg md:text-xl" />
+
+                      <span
+                        className={`text-sm md:text-base ${
+                          activeTab === "blogs" ? "text-DGXblue font-bold" : ""
+                        }`}
+                      >
+                        My Blogs
+                      </span>
+                    </div>
+                  </li>
+                )}
                 <li>
                   <div
                     className={`flex items-center p-3 rounded-lg cursor-pointer ${
@@ -518,25 +570,49 @@ const UserProfile = (props) => {
                 </li>
 
                 {/* Quiz Dashboard */}
-                <li>
+                {hasPageAccess(5) && (
+                  <li>
+                    <div
+                      className={`flex items-center p-3 rounded-lg cursor-pointer ${
+                        activeTab === "quiz"
+                          ? "bg-DGXgreen/40"
+                          : "hover:bg-gray-100"
+                      }`}
+                      onClick={() => setActiveTab("quiz")}
+                    >
+                      <FaPoll className="mr-3 text-lg md:text-xl" />
+
+                      <span
+                        className={`text-sm md:text-base ${
+                          activeTab === "quiz" ? "text-DGXblue font-bold" : ""
+                        }`}
+                      >
+                        Quiz Dashboard
+                      </span>
+                    </div>
+                  </li>
+                )}
+
+                {/* My Badges */}
+                {/* <li>
                   <div
                     className={`flex items-center p-3 rounded-lg cursor-pointer ${
-                      activeTab === "quiz"
+                      activeTab === "badges"
                         ? "bg-DGXgreen/40"
                         : "hover:bg-gray-100"
                     }`}
-                    onClick={() => setActiveTab("quiz")}
+                    onClick={() => setActiveTab("badges")}
                   >
-                    <FaPoll className="mr-3 text-lg md:text-xl" />
+                    <FaMedal className="mr-3 text-lg md:text-xl" />
                     <span
                       className={`text-sm md:text-base ${
-                        activeTab === "quiz" ? "text-DGXblue font-bold" : ""
+                        activeTab === "badges" ? "text-DGXblue font-bold" : ""
                       }`}
                     >
-                      Quiz Dashboard
+                      My Badges
                     </span>
                   </div>
-                </li>
+                </li> */}
 
                 {/* Change Password */}
                 <li>

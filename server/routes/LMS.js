@@ -24,6 +24,7 @@ import {
   getApprovalRequests,
   approveModule,
   rejectLMS,
+  syncLMSFiles,
 } from "../controllers/lms.js";
 
 const router = express.Router();
@@ -41,6 +42,7 @@ router.post(
   LMS.upload.single("file"),
   LMS.uploadUpdatedFile,
 );
+router.get("/get-modules-by-event", fetchUser, LMS.getModulesByEvent);
 
 router.get("/sub-modules", fetchUser, LMS.getSubModules);
 
@@ -76,5 +78,10 @@ router.post("/sendForApproval", fetchUser, sendForApproval);
 router.get("/getApprovalRequests", fetchUser, getApprovalRequests);
 router.post("/approveModule", fetchUser, approveModule);
 router.post("/rejectLMS", fetchUser, rejectLMS);
+
+// FOR CHATBOT
+
+
+router.post("/sync-files-to-chatbot", fetchUser, syncLMSFiles);
 
 export default router;

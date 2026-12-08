@@ -54,7 +54,7 @@ const PublicBlogModal = ({
     if (blog?.reposts && user?.UserID) {
       // Check if current user has reposted this blog
       const userRepost = blog.reposts.find(
-        (repost) => repost.UserID === user.UserID
+        (repost) => repost.UserID === user.UserID,
       );
 
       if (userRepost) {
@@ -186,6 +186,12 @@ const PublicBlogModal = ({
 
       if (result.success) {
         setBlogStats(result.data);
+
+        // Update clap/like count from API
+        setLikeCount(Number(result.data.totalLikes) || 0);
+
+        // Update average rating
+        setAverageRating(Number(result.data.averageRating) || 0);
       }
     } catch (error) {
       console.error("Error fetching blog stats:", error);
@@ -193,6 +199,8 @@ const PublicBlogModal = ({
   };
 
   const handleLike = async () => {
+    console.log("clap clicked", { userToken, BlogID, isLiked, likeCount });
+
     if (!userToken) {
       Swal.fire({
         title: "Login Required",
@@ -200,61 +208,51 @@ const PublicBlogModal = ({
         icon: "info",
         confirmButtonText: "Go to Login",
       }).then((result) => {
-        if (result.isConfirmed) {
-          navigate("/SignInn");
-        }
+        if (result.isConfirmed) navigate("/SignInn");
       });
       return;
     }
 
-    const newLikeState = !isLiked;
+    const wasLiked = isLiked;
+    const prevCount = likeCount;
+    const newLikeState = !wasLiked;
     const newLikeCount = newLikeState
-      ? likeCount + 1
-      : Math.max(0, likeCount - 1);
+      ? prevCount + 1
+      : Math.max(0, prevCount - 1);
 
+    // update the UI immediately
     setIsLiked(newLikeState);
     setLikeCount(newLikeCount);
 
     try {
-      const endpoint = "blog/likeBlogController";
-      const method = "POST";
-      const headers = {
-        "Content-Type": "application/json",
-        "auth-token": userToken,
-      };
+      const result = await fetchData(
+        "blog/likeBlogController",
+        "POST",
+        { reference: BlogID, likes: wasLiked ? 0 : 1 },
+        { "Content-Type": "application/json", "auth-token": userToken },
+      );
 
-      const body = {
-        reference: BlogID,
-        likes: isLiked ? 0 : 1,
-      };
-
-      const result = await fetchData(endpoint, method, body, headers);
+      console.log("like response:", result);
 
       if (result.success) {
-        const serverLiked = result.data.liked || result.data.hasLiked || false;
-        const serverLikeCount = result.data.likesCount || likeCount;
-
-        setIsLiked(serverLiked);
-        setLikeCount(serverLikeCount);
-        fetchBlogStats();
-
-        if (refreshBlogs) {
-          refreshBlogs();
-        }
+        // Refresh actual count from server
+        await fetchBlogStats();
       } else {
-        Swal.fire("Error", result.message, "error");
+        setIsLiked(wasLiked);
+        setLikeCount(prevCount);
+
+        Swal.fire("Error", result.message || "Could not update clap", "error");
       }
     } catch (error) {
+      setIsLiked(wasLiked);
+      setLikeCount(prevCount);
       Swal.fire("Error", "Error updating like", "error");
     }
   };
 
   useEffect(() => {
-    if (blogStats) {
-      setLikeCount(blogStats.totalLikes || 0);
-      setAverageRating(blogStats.averageRating || 0);
-    }
-  }, [blogStats]);
+    setAverageRating(blogStats.averageRating || 0);
+  }, [blogStats.averageRating]);
 
   const handleRate = async (rating) => {
     if (!userToken) {
@@ -445,7 +443,7 @@ const PublicBlogModal = ({
     if (hasAlreadyReposted) {
       // Find the user's repost
       const userRepost = blog?.reposts?.find(
-        (repost) => repost.UserID === user.UserID
+        (repost) => repost.UserID === user.UserID,
       );
 
       Swal.fire({
@@ -461,7 +459,7 @@ const PublicBlogModal = ({
             ${
               userRepost?.AddOnDt
                 ? `<br/><small class="text-gray-500">Shared on ${new Date(
-                    userRepost.AddOnDt
+                    userRepost.AddOnDt,
                   ).toLocaleDateString()}</small>`
                 : ""
             }
@@ -906,6 +904,7 @@ const PublicBlogModal = ({
                 transition={{ delay: 0.4 }}
                 className="prose prose-sm lg:prose-lg max-w-none mb-6 lg:mb-8"
               >
+<<<<<<< HEAD
                <div
   className="blog-content text-gray-700 leading-relaxed space-y-4 lg:space-y-6"
   style={{
@@ -913,6 +912,15 @@ const PublicBlogModal = ({
   }}
   dangerouslySetInnerHTML={{ __html: content }}
 /> 
+=======
+                <div
+                  className="blog-content text-gray-700 leading-relaxed space-y-4 lg:space-y-6"
+                  style={{
+                    fontFamily: "'Poppins', sans-serif",
+                  }}
+                  dangerouslySetInnerHTML={{ __html: content }}
+                />
+>>>>>>> 8dff76faf7f136438ac3c14a51ab8de9593020f6
               </motion.div>
 
               {/* Footer */}

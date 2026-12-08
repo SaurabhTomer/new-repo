@@ -23,6 +23,8 @@ import {
   fetchLmsLevels,
   fetchLmsUserCategories,
   getApprovalUsersService,
+  getUniversitiesService,
+  getCollegeByUniversityService,
 } from "../services/dropdownService.js";
 import { getQuizDropdownService } from "../services/quizService.js";
 
@@ -291,16 +293,34 @@ export const getStates = async (req, res) => {
   }
 };
 
+// export const getDistrictsByState = async (req, res) => {
+//   try {
+//     const state = decodeURIComponent(req.params.state);
+//     const result = await getDistrictsByStateService(state);
+//     return res.status(200).json(result);
+//   } catch (error) {
+//     logError(error.message, error.stack);
+//     return res.status(500).json({
+//       success: false,
+//       message: "Failed to fetch districts",
+//     });
+//   }
+// };
+
 export const getDistrictsByState = async (req, res) => {
   try {
-    const state = decodeURIComponent(req.params.state);
+    const state = req.query.state || null;
+
     const result = await getDistrictsByStateService(state);
+
     return res.status(200).json(result);
   } catch (error) {
     logError(error.message, error.stack);
+
     return res.status(500).json({
       success: false,
       message: "Failed to fetch districts",
+      error: error.message, // Keep temporarily for debugging
     });
   }
 };
@@ -472,6 +492,36 @@ export const getApprovalUsers = async (req, res) => {
   } catch (error) {
     console.error("Error fetching approval users:", error);
 
+    res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const getUniversities = async (req, res) => {
+  try {
+    const response = await getUniversitiesService();
+
+    res.status(200).json(response);
+  } catch (error) {
+    console.error("Error fetching universities:", error);
+
+    res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const getCollegeByUniversity = async (req, res) => {
+  try {
+    const { universityId } = req.params;
+
+    const response = await getCollegeByUniversityService(universityId);
+
+    res.status(200).json(response);
+  } catch (error) {
     res.status(500).json({
       success: false,
       message: error.message,

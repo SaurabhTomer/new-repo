@@ -21,6 +21,8 @@ import {
   getLmsLevel,
   getLmsUserCategories,
   getApprovalUsers,
+  getUniversities,
+  getCollegeByUniversity,
 } from "../controllers/dropdown.js"; // Make sure the path is correct
 import { fetchUser } from "../middleware/fetchUser.js";
 
@@ -38,7 +40,7 @@ router.get("/getUnitsWithFiles/:subModuleId", fetchUser, getUnitsWithFiles);
 router.get("/discussionStats", fetchUser, getDiscussionStats);
 router.get("/blogStats", getBlogStats);
 router.get("/states", getStates);
-router.get("/districts/:state", getDistrictsByState);
+router.get("/districts", getDistrictsByState);
 router.get("/colleges", fetchColleges);
 router.get("/qualifications", fetchQualifications);
 router.get("/geteventmaster", fetchEventIdAndName);
@@ -47,5 +49,7 @@ router.get("/ui-type", getUITypeList);
 router.get("/get-lms-level", getLmsLevel);
 router.get("/get-lms-user-categories", getLmsUserCategories);
 router.get("/getApprovalUsers", fetchUser, getApprovalUsers);
+router.get("/getUniversity", getUniversities);
+router.get("/getCollegeByUniversity/:universityId", getCollegeByUniversity);
 
 export default router;

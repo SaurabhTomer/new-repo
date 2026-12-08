@@ -308,6 +308,7 @@ export const getAdminModulesService = async (baseUrl, user) => {
           md.onBackShowSubModule,
           md.quizAccessOnSubModuleCompletion,
           md.hasCertificate,
+          md.isBadgeEnabled,
 
           md.LMSLevel,
           lvl.ddValue AS LMSLevelName,
@@ -516,6 +517,8 @@ export const getUnitsWithFilesService = async (subModuleId, userId) => {
     const videoProgress = await Video_Progress.findAll({
       where: {
         UserID: userId,
+        // NULL = rows saved before delStatus was written; treat as active.
+        [Op.or]: [{ delStatus: 0 }, { delStatus: null }],
       },
       attributes: [
         "FileID",
@@ -524,11 +527,18 @@ export const getUnitsWithFilesService = async (subModuleId, userId) => {
         "WatchPercentage",
         "IsCompleted",
       ],
+      order: [["ProgressID", "DESC"]],
     });
     let totalTimeAllUnits = 0;
     const progressMap = {};
     videoProgress.forEach((p) => {
-      progressMap[p.FileID] = p;
+      // A file can have more than one row (left by older concurrent saves).
+      // Keep the latest row, but prefer a completed one, so "Done" never
+      // depends on which row MySQL happens to return last.
+      const existing = progressMap[p.FileID];
+      if (!existing || (!existing.IsCompleted && p.IsCompleted)) {
+        progressMap[p.FileID] = p;
+      }
     });
     const result = units.map((unit) => {
       const unitData = unit.toJSON();
@@ -864,10 +874,34 @@ export const getStatesService = async () => {
   };
 };
 
-export const getDistrictsByStateService = async (state) => {
+// export const getDistrictsByStateService = async (state) => {
+//   const districts = await District_Master.findAll({
+//     attributes: ["DistrictID", "DistrictName"],
+//     where: { State: state, delStatus: 0 },
+//     order: [["DistrictName", "ASC"]],
+//     raw: true,
+//   });
+
+//   return {
+//     success: true,
+//     data: districts,
+//     message: "Districts fetched successfully",
+//   };
+// };
+
+export const getDistrictsByStateService = async (state = null) => {
+  const whereCondition = {
+    delStatus: 0,
+  };
+
+  // Apply state filter only when state is provided
+  // if (state) {
+  //   whereCondition.State = state;
+  // }
+
   const districts = await District_Master.findAll({
-    attributes: ["DistrictID", "DistrictName"],
-    where: { State: state, delStatus: 0 },
+    attributes: ["DistrictID", "DistrictName", "State"],
+    where: whereCondition,
     order: [["DistrictName", "ASC"]],
     raw: true,
   });
@@ -1071,4 +1105,40 @@ export const getApprovalUsersService = async (user) => {
   } catch (error) {
     throw new Error(error.message || "Failed to fetch approval users.");
   }
+};
+
+export const getUniversitiesService = async () => {
+  try {
+    const universities = await db.UniversityMaster.findAll({
+      where: {
+        delStatus: 0,
+      },
+      attributes: ["UniversityID", "UniversityName", "UniversityShortName"],
+      order: [["UniversityName", "ASC"]],
+    });
+
+    return {
+      success: true,
+      data: universities,
+      message: "Universities fetched successfully.",
+    };
+  } catch (error) {
+    throw new Error(error.message || "Failed to fetch universities.");
+  }
+};
+
+export const getCollegeByUniversityService = async (universityId) => {
+  const colleges = await db.CollegeMaster.findAll({
+    where: {
+      UniversityID: universityId,
+      delStatus: 0,
+    },
+    attributes: ["CollegeID", "CollegeName"],
+    order: [["CollegeName", "ASC"]],
+  });
+
+  return {
+    success: true,
+    data: colleges,
+  };
 };

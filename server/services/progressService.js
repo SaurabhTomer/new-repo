@@ -5,7 +5,7 @@ const { ContentInteractionLog } = db;
 
 export const getModuleSubmoduleProgressService = async (
   userEmail,
-  moduleID
+  moduleID,
 ) => {
   // First, find user
   const user = await db.User.findOne({
@@ -18,6 +18,12 @@ export const getModuleSubmoduleProgressService = async (
   }
 
   const userID = user.UserID;
+
+  console.log("========== PROGRESS DEBUG ==========");
+  console.log("User Email:", user.EmailId);
+  console.log("Resolved UserID:", userID);
+  console.log("Module ID:", moduleID);
+  console.log("====================================");
 
   const results = await db.LMSSubModulesDetails.findAll({
     where: { ModuleID: moduleID, delStatus: 0 },
@@ -42,6 +48,31 @@ export const getModuleSubmoduleProgressService = async (
         WHERE U.SubModuleID = submodulesdetails.SubModuleID AND IFNULL(U.delStatus,0)=0
       )`),
         "readCount",
+      ],
+      [
+        // Distinct files in this submodule the user has marked complete
+        // (same source as the "Done" ticks in the LMS sidebar).
+        sequelize.literal(`(
+        SELECT COUNT(DISTINCT F.FileID)
+        FROM UnitsDetails U
+        JOIN FilesDetails F ON U.UnitID = F.UnitID AND IFNULL(F.delStatus,0)=0
+        JOIN videoprogress VP ON VP.FileID = F.FileID AND VP.UserID = ${userID}
+          AND VP.IsCompleted = 1 AND IFNULL(VP.delStatus,0)=0
+        WHERE U.SubModuleID = submodulesdetails.SubModuleID AND IFNULL(U.delStatus,0)=0
+      )`),
+        "completedFileCount",
+      ],
+      [
+        sequelize.literal(`(
+    SELECT SUM(IFNULL(F.EstimatedTime, 0))
+    FROM UnitsDetails U
+    JOIN FilesDetails F
+      ON U.UnitID = F.UnitID
+      AND IFNULL(F.delStatus, 0) = 0
+    WHERE U.SubModuleID = submodulesdetails.SubModuleID
+      AND IFNULL(U.delStatus, 0) = 0
+  )`),
+        "estimatedTime",
       ],
     ],
     raw: true,
@@ -71,7 +102,7 @@ export const getUserFileIDsService = async (userEmail) => {
   const fileIds = await db.LMSUserProgress.findAll({
     where: { UserID: userID, delStatus: 0 },
     attributes: ["FileID"],
-    order: [["FileID", "DESC"]],  
+    order: [["FileID", "DESC"]],
     raw: true,
   });
 
@@ -97,7 +128,7 @@ export class ViewService {
       const validProcesses = ["Discussion", "Blog", "Event", "LMS"];
       if (!validProcesses.includes(ProcessName)) {
         throw new Error(
-          "Invalid ProcessName. Must be one of: Discussion, Blog, Event, LMS"
+          "Invalid ProcessName. Must be one of: Discussion, Blog, Event, LMS",
         );
       }
 
@@ -156,7 +187,7 @@ export class ViewService {
             Likes: null,
             Dislike: null,
             Rating: null,
-            View: 1, 
+            View: 1,
             Comments: null,
             AuthAdd: userId.toString(),
             AuthDel: null,
@@ -166,7 +197,7 @@ export class ViewService {
             editOnDt: null,
             delStatus: 0,
           },
-          { transaction }
+          { transaction },
         );
 
         console.log("Created new view record:", newViewRecord.id);
@@ -193,7 +224,7 @@ export class ViewService {
             {
               where: { Id: mainInteraction.Id },
               transaction,
-            }
+            },
           );
         } else {
           // Create new entry in main table
@@ -216,7 +247,7 @@ export class ViewService {
               editOnDt: null,
               delStatus: 0,
             },
-            { transaction }
+            { transaction },
           );
         }
 

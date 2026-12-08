@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from "react";
+import React, { useState, useEffect, useContext, useRef } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import QuizHeader from "./QuizHeader";
 import QuizPalette from "./QuizPalette";
@@ -20,6 +20,11 @@ const Quiz = () => {
   const quiz = location.state?.quiz || {};
   const hasCertificate = location.state?.hasCertificate ?? false;
   const eventType = location.state?.eventType;
+  const moduleId = location.state?.moduleId;
+
+  // ✅ AUTO-SUBMIT: refs
+  const hasSubmittedRef = useRef(false); // prevents double submit
+  const handleTimeUpRef = useRef(null); // always points to the latest handleTimeUp
 
   const returnRoute = location.state?.returnRoute || "/module/MQ==";
 
@@ -52,8 +57,14 @@ const Quiz = () => {
   // const [showAnswerReview, setShowAnswerReview] = useState(false);
 
   const [showBadge, setShowBadge] = useState(true);
+  const getImageUrl = (path) => {
+    if (!path) return "";
 
-  // ─── Auto-save certificate when pass modal opens ──────────────────────────
+    if (path.startsWith("http")) return path;
+
+    return `${import.meta.env.VITE_API_BASEURL}${path}`;
+  };
+
   useEffect(() => {
     if (resultData?.isPass && showResultModal) {
       setTimeout(() => {
@@ -339,109 +350,239 @@ const Quiz = () => {
   console.log(quiz.ShowWrongAnswerSummary);
 
   // ─── Fetch questions ──────────────────────────────────────────────────────
+  // const fetchQuizQuestions = async (quizData) => {
+  //   localStorage.removeItem(STORAGE_KEY);
+
+  //   setCurrentQuestion(0);
+  //   setQuestionStatus({});
+  //   setSelectedAnswers([]);
+  //   setEndTime(null);
+
+  //   setLoading(true);
+  //   setError(null);
+  //   setLoading(true);
+  //   setError(null);
+
+  //   try {
+  //     let endpoint, requestBody;
+
+  //     if (quizData.group_id && quizData.QuizID) {
+  //       endpoint = "quiz/getQuizQuestions";
+  //       requestBody = {
+  //         quizGroupID: quizData.group_id,
+  //         QuizID: quizData.QuizID,
+  //       };
+  //     } else if (quizData.QuizID) {
+  //       endpoint = "quiz/getQuizQuestionsByQuizId";
+  //       requestBody = { QuizID: quizData.QuizID };
+  //     } else {
+  //       throw new Error("Insufficient data to fetch questions");
+  //     }
+
+  //     const data = await fetchData(endpoint, "POST", requestBody, {
+  //       "Content-Type": "application/json",
+  //       "auth-token": userToken,
+  //     });
+
+  //     if (!data) throw new Error("No data received from server");
+
+  //     if (data.success) {
+  //       const transformedQuestions = transformQuestions(data.data.questions);
+  //       setQuestions(transformedQuestions);
+
+  //       const saved = loadSavedAnswers();
+  //       const initialAnswers = Array.isArray(saved?.answers)
+  //         ? saved.answers
+  //         : Array(transformedQuestions.length).fill(null);
+
+  //       const paddedAnswers =
+  //         transformedQuestions.length > initialAnswers.length
+  //           ? [
+  //               ...initialAnswers,
+  //               ...Array(
+  //                 transformedQuestions.length - initialAnswers.length,
+  //               ).fill(null),
+  //             ]
+  //           : initialAnswers.slice(0, transformedQuestions.length);
+
+  //       setSelectedAnswers(paddedAnswers);
+
+  //       if (transformedQuestions.length > 0) {
+  //         const duration =
+  //           transformedQuestions[0].duration || quizData.duration || 30;
+
+  //         const totalSeconds = duration * 60;
+
+  //         const finalEndTime = Date.now() + totalSeconds * 1000;
+
+  //         setEndTime(finalEndTime);
+  //       }
+
+  //       if (
+  //         saved?.questionStatus &&
+  //         Object.keys(saved.questionStatus).length > 0
+  //       ) {
+  //         setQuestionStatus(saved.questionStatus);
+  //       } else {
+  //         const initialQuestionStatus = transformedQuestions.reduce(
+  //           (acc, _, index) => {
+  //             acc[index + 1] = "not-visited";
+  //             return acc;
+  //           },
+  //           {},
+  //         );
+  //         setQuestionStatus(initialQuestionStatus);
+  //       }
+  //     } else {
+  //       throw new Error(data.message || "Failed to fetch questions");
+  //     }
+  //   } catch (err) {
+  //     console.error("Error fetching questions:", err);
+  //     setError(err.message || "Failed to load questions");
+  //     Swal.fire({
+  //       icon: "error",
+  //       title: "Error",
+  //       text: err.message || "Failed to load questions",
+  //     });
+  //   } finally {
+  //     setLoading(false);
+  //   }
+  // };
+
   const fetchQuizQuestions = async (quizData) => {
+    // ✅ AUTO-SUBMIT: new attempt → allow submission again
+    hasSubmittedRef.current = false;
+
+    // Always reset quiz state when quiz starts
     localStorage.removeItem(STORAGE_KEY);
 
+    setQuestions([]);
     setCurrentQuestion(0);
     setQuestionStatus({});
     setSelectedAnswers([]);
     setEndTime(null);
-
-    setLoading(true);
     setError(null);
+    setLoading(true);
 
     try {
-      let endpoint, requestBody;
-
-      if (quizData.group_id && quizData.QuizID) {
-        endpoint = "quiz/getQuizQuestions";
-        requestBody = {
-          quizGroupID: quizData.group_id,
-          QuizID: quizData.QuizID,
-        };
-      } else if (quizData.QuizID) {
-        endpoint = "quiz/getQuizQuestionsByQuizId";
-        requestBody = { QuizID: quizData.QuizID };
-      } else {
-        throw new Error("Insufficient data to fetch questions");
+      if (!userToken) {
+        throw new Error("Authentication token is missing");
       }
+
+      if (!quizData?.QuizID) {
+        throw new Error("Quiz ID is missing");
+      }
+
+      let endpoint;
+      let requestBody;
+
+      if (quizData.group_id) {
+        endpoint = "quiz/getQuizQuestions";
+
+        requestBody = {
+          quizGroupID: Number(quizData.group_id),
+          QuizID: Number(quizData.QuizID),
+        };
+      } else {
+        endpoint = "quiz/getQuizQuestionsByQuizId";
+
+        requestBody = {
+          QuizID: Number(quizData.QuizID),
+        };
+      }
+
+      console.log("=================================");
+      console.log("FETCHING QUIZ QUESTIONS");
+      console.log("Endpoint:", endpoint);
+      console.log("Request:", requestBody);
+      console.log("=================================");
 
       const data = await fetchData(endpoint, "POST", requestBody, {
         "Content-Type": "application/json",
         "auth-token": userToken,
       });
 
-      if (!data) throw new Error("No data received from server");
+      console.log("QUIZ QUESTION API RESPONSE:", data);
 
-      if (data.success) {
-        const apiQuestions = data?.data?.questions || [];
-
-        if (!apiQuestions.length) {
-          throw new Error("No questions available for this quiz");
-        }
-
-        const transformedQuestions = transformQuestions(apiQuestions);
-        setQuestions(transformedQuestions);
-
-        const saved = loadSavedAnswers();
-        const initialAnswers = Array.isArray(saved?.answers)
-          ? saved.answers
-          : Array(transformedQuestions.length).fill(null);
-
-        const paddedAnswers =
-          transformedQuestions.length > initialAnswers.length
-            ? [
-                ...initialAnswers,
-                ...Array(
-                  transformedQuestions.length - initialAnswers.length,
-                ).fill(null),
-              ]
-            : initialAnswers.slice(0, transformedQuestions.length);
-
-        setSelectedAnswers(paddedAnswers);
-
-        if (transformedQuestions.length > 0) {
-          const duration =
-            transformedQuestions[0].duration || quizData.duration || 30;
-
-          const totalSeconds = duration * 60;
-
-          const finalEndTime = Date.now() + totalSeconds * 1000;
-
-          setEndTime(finalEndTime);
-        }
-
-        if (
-          saved?.questionStatus &&
-          Object.keys(saved.questionStatus).length > 0
-        ) {
-          setQuestionStatus(saved.questionStatus);
-        } else {
-          const initialQuestionStatus = transformedQuestions.reduce(
-            (acc, _, index) => {
-              acc[index + 1] = "not-visited";
-              return acc;
-            },
-            {},
-          );
-          setQuestionStatus(initialQuestionStatus);
-        }
-      } else {
-        throw new Error(data.message || "Failed to fetch questions");
+      if (!data) {
+        throw new Error("No response received from quiz API");
       }
+
+      if (!data.success) {
+        throw new Error(data.message || "Failed to load quiz questions");
+      }
+
+      // Defensive API response handling
+      const apiQuestions = data?.data?.questions;
+
+      if (!Array.isArray(apiQuestions)) {
+        console.error("Invalid questions response:", data);
+
+        throw new Error("Quiz questions were not returned by the server");
+      }
+
+      if (apiQuestions.length === 0) {
+        throw new Error("No questions are available for this quiz");
+      }
+
+      const transformedQuestions = transformQuestions(apiQuestions);
+
+      console.log("TRANSFORMED QUESTIONS:", transformedQuestions);
+
+      if (!transformedQuestions.length) {
+        throw new Error("Quiz questions could not be prepared");
+      }
+
+      // Set questions FIRST
+      setQuestions(transformedQuestions);
+
+      // Prepare answers
+      const initialAnswers = Array(transformedQuestions.length).fill(null);
+
+      setSelectedAnswers(initialAnswers);
+
+      // Timer
+      const duration =
+        Number(transformedQuestions[0]?.duration) ||
+        Number(quizData?.duration) ||
+        30;
+
+      const totalSeconds = duration * 60;
+
+      const finalEndTime = Date.now() + totalSeconds * 1000;
+
+      setEndTime(finalEndTime);
+
+      // Question status
+      const initialQuestionStatus = transformedQuestions.reduce(
+        (acc, _, index) => {
+          acc[index + 1] = "not-visited";
+          return acc;
+        },
+        {},
+      );
+
+      setQuestionStatus(initialQuestionStatus);
+
+      // Make sure first question is selected
+      setCurrentQuestion(0);
+
+      console.log("QUIZ READY:", transformedQuestions.length, "questions");
     } catch (err) {
-      console.error("Error fetching questions:", err);
-      setError(err.message || "Failed to load questions");
+      console.error("Error fetching quiz questions:", err);
+
+      setQuestions([]);
+      setError(err.message || "Failed to load quiz questions");
+
       Swal.fire({
         icon: "error",
-        title: "Error",
-        text: err.message || "Failed to load questions",
+        title: "Unable to Load Quiz",
+        text: err.message || "Failed to load quiz questions",
       });
     } finally {
       setLoading(false);
     }
   };
-
   // ─── Transform API questions ──────────────────────────────────────────────
   const transformQuestions = (apiQuestions) => {
     return apiQuestions.map((item) => {
@@ -456,21 +597,28 @@ const Quiz = () => {
         )
         .map((option) => Number(option.id));
 
-      const questionType = correctAnswers.length > 1 ? 1 : 0;
+      // 🔥 FIX: Use the API's question_type directly
+      // If question_type is true → MSQ, false → MCQ
+      const questionType = item.question_type === true ? 1 : 0;
 
       return {
         id: Number(item.QuestionsID),
         question_text: item.QuestionTxt,
         question_text_hindi: item.QuestionTxtHindi,
+        question_image: item.question_image, // ✅
         questionType,
         totalMarks: Number(item.totalMarks) || 1,
         negativeMarks: Number(item.negativeMarks) || 0,
         duration: Number(item.QuizDuration) || 30,
+
         options: optionsWithIds.map((opt) => ({
           ...opt,
           option_text: opt.option_text,
           option_text_hindi: opt.option_textHindi,
+          option_image: opt.option_image, // ✅
+          is_correct: opt.is_correct || false,
         })),
+
         correctAnswers,
       };
     });
@@ -483,7 +631,8 @@ const Quiz = () => {
       const remaining = endTime - Date.now();
       if (remaining <= 0) {
         clearInterval(interval);
-        handleTimeUp();
+        // ✅ AUTO-SUBMIT: call the LATEST handleTimeUp (fresh answers), not the stale one
+        handleTimeUpRef.current?.();
         return;
       }
       const totalSeconds = Math.floor(remaining / 1000);
@@ -495,15 +644,14 @@ const Quiz = () => {
     return () => clearInterval(interval);
   }, [endTime]);
 
+  // ✅ AUTO-SUBMIT: when time is up, submit automatically (no confirmation)
   const handleTimeUp = async () => {
-    await Swal.fire({
-      title: "Time Up!",
-      text: "Your time for this quiz has ended.",
-      icon: "warning",
-      confirmButtonText: "Submit Now",
-    });
-    handleQuizSubmit();
+    if (hasSubmittedRef.current) return; // fire only once
+    await handleQuizSubmit(true); // true = auto submit
   };
+
+  // keep the ref pointing at the newest handleTimeUp on every render
+  handleTimeUpRef.current = handleTimeUp;
 
   // ─── Navigation ───────────────────────────────────────────────────────────
   const handleNavigation = (nextQuestion) => {
@@ -642,7 +790,7 @@ const Quiz = () => {
       if (!res?.success) throw new Error("Failed to fetch quiz");
       const randomQuiz = res.data;
       setShowResultModal(false);
-      navigate("/quiz", {
+      navigate(`/quiz/${quiz.QuizID}`, {
         state: {
           quiz: {
             QuizID: randomQuiz.QuizID,
@@ -667,7 +815,14 @@ const Quiz = () => {
   };
 
   // ─── Quiz submission ──────────────────────────────────────────────────────
-  const handleQuizSubmit = async () => {
+  // isAuto = true when called by the timer (no confirmation, shows "time over" message)
+  const handleQuizSubmit = async (isAuto = false) => {
+    // ignore click events accidentally passed as the first argument
+    isAuto = isAuto === true;
+
+    // already submitted → do nothing
+    if (hasSubmittedRef.current) return;
+
     if (!userToken) {
       Swal.fire({
         icon: "error",
@@ -677,61 +832,76 @@ const Quiz = () => {
       return;
     }
 
-    console.log("LocalStorage content:", localStorage.getItem(STORAGE_KEY));
-    const savedData = loadSavedAnswers();
-    console.log("Saved data before preparation:", savedData);
-
-    if (!savedData || !savedData.answers || savedData.answers.length === 0) {
-      Swal.fire({
-        icon: "warning",
-        title: "Nothing to Submit",
-        text: "Please answer at least one question before submitting.",
-      });
-      return;
-    }
-
     const validAnswers = selectedAnswers.filter((answer) => answer !== null);
-    console.log("Valid answers:", validAnswers);
 
-    if (validAnswers.length === 0) {
-      Swal.fire({
-        icon: "warning",
-        title: "No Answers",
-        text: "You haven't answered any questions. Please answer at least one question to submit.",
-      });
-      return;
+    // ── Manual submit: same checks as before ──
+    if (!isAuto) {
+      console.log("LocalStorage content:", localStorage.getItem(STORAGE_KEY));
+      const savedData = loadSavedAnswers();
+      console.log("Saved data before preparation:", savedData);
+
+      if (!savedData || !savedData.answers || savedData.answers.length === 0) {
+        Swal.fire({
+          icon: "warning",
+          title: "Nothing to Submit",
+          text: "Please answer at least one question before submitting.",
+        });
+        return;
+      }
+
+      console.log("Valid answers:", validAnswers);
+
+      if (validAnswers.length === 0) {
+        Swal.fire({
+          icon: "warning",
+          title: "No Answers",
+          text: "You haven't answered any questions. Please answer at least one question to submit.",
+        });
+        return;
+      }
     }
 
-    const correctCount = validAnswers.filter((a) => a.isCorrect).length;
-    const incorrectCount = validAnswers.filter((a) => !a.isCorrect).length;
-    const attemptedCount = validAnswers.length;
-    const positiveMarks = validAnswers.reduce(
-      (sum, a) => sum + (a.isCorrect ? a.marksAwarded : 0),
-      0,
-    );
-    const negativeMarks = validAnswers.reduce(
-      (sum, a) => sum + (!a.isCorrect ? Math.abs(a.marksAwarded) : 0),
-      0,
-    );
-    const totalScore = positiveMarks - negativeMarks;
+    let swalInstance;
 
-    const result = await Swal.fire({
-      title: "Are you sure?",
-      html: `<p class="mt-4">You won't be able to change your answers after submission!</p>`,
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonColor: "#3085d6",
-      cancelButtonColor: "#d33",
-      confirmButtonText: "Yes!",
-    });
+    if (isAuto) {
+      // ✅ Time is over → submit automatically with a message
+      hasSubmittedRef.current = true;
+      setEndTime(null); // stop the timer
 
-    if (!result.isConfirmed) return;
+      swalInstance = Swal.fire({
+        icon: "info",
+        title: "⏰ Time is over!",
+        text: "Your quiz is being auto-submitted...",
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false,
+        didOpen: () => Swal.showLoading(),
+      });
+    } else {
+      const result = await Swal.fire({
+        title: "Are you sure?",
+        html: `<p class="mt-4">You won't be able to change your answers after submission!</p>`,
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonColor: "#3085d6",
+        cancelButtonColor: "#d33",
+        confirmButtonText: "Yes!",
+      });
 
-    const swalInstance = Swal.fire({
-      title: "Submitting...",
-      allowOutsideClick: false,
-      didOpen: () => Swal.showLoading(),
-    });
+      if (!result.isConfirmed) return;
+
+      // the timer may have auto-submitted while the confirm box was open
+      if (hasSubmittedRef.current) return;
+
+      hasSubmittedRef.current = true;
+      setEndTime(null); // stop the timer so it can't fire mid-submit
+
+      swalInstance = Swal.fire({
+        title: "Submitting...",
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading(),
+      });
+    }
 
     try {
       setSubmitting(true);
@@ -760,6 +930,7 @@ const Quiz = () => {
       const body = {
         quizId: Number(currentQuizId),
         groupId: quiz?.group_id ? Number(quiz.group_id) : null,
+        moduleId: Number(moduleId), // ✅ ADD
         answers: preparedAnswers,
       };
       console.log("Final submission body:", body);
@@ -775,6 +946,13 @@ const Quiz = () => {
       localStorage.removeItem(STORAGE_KEY);
 
       await swalInstance.close();
+      if (isAuto) {
+        const storedModuleId = localStorage.getItem("moduleId");
+        navigate(
+          storedModuleId ? `/module/${btoa(storedModuleId)}` : returnRoute,
+        );
+        return;
+      }
       setWrongAnswersSummary(data.data.wrongAnswersSummary || []);
       setResultData(data.data);
       // setResultData(data.data);
@@ -832,6 +1010,7 @@ const Quiz = () => {
       }
     } catch (error) {
       console.error("Quiz submission error:", error);
+      hasSubmittedRef.current = false; // allow manual retry if the request failed
       setSubmitError(error.message);
       await swalInstance.close();
       Swal.fire({
@@ -843,7 +1022,6 @@ const Quiz = () => {
       setSubmitting(false);
     }
   };
-
 
   // ─── Loading / error / empty states ──────────────────────────────────────
   if (loading) return <Loader />;
@@ -897,12 +1075,29 @@ const Quiz = () => {
               {/* Header Row: Question + Toggle */}
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
                 {/* Question */}
-                <p className="text-sm sm:text-base md:text-lg leading-relaxed break-words">
-                  {isToggleOn
+                <div className="space-y-4">
+                  {(isToggleOn
                     ? questions[currentQuestion]?.question_text_hindi ||
                       questions[currentQuestion]?.question_text
-                    : questions[currentQuestion]?.question_text}
-                </p>
+                    : questions[currentQuestion]?.question_text) && (
+                    <p className="text-sm sm:text-base md:text-lg leading-relaxed">
+                      {isToggleOn
+                        ? questions[currentQuestion]?.question_text_hindi ||
+                          questions[currentQuestion]?.question_text
+                        : questions[currentQuestion]?.question_text}
+                    </p>
+                  )}
+
+                  {questions[currentQuestion]?.question_image && (
+                    <img
+                      src={getImageUrl(
+                        questions[currentQuestion].question_image,
+                      )}
+                      alt="Question"
+                      className="max-w-full max-h-80 rounded-lg border object-contain"
+                    />
+                  )}
+                </div>
 
                 {/* Language Toggle */}
                 <label className="flex items-center justify-end sm:justify-start gap-2 cursor-pointer shrink-0">
@@ -975,11 +1170,25 @@ const Quiz = () => {
                         onChange={() => handleAnswerClick(optionId)}
                         className="mt-1"
                       />
-                      <span className="text-xs sm:text-sm md:text-base break-words">
-                        {isToggleOn
+                      <div className="flex flex-col gap-2">
+                        {(isToggleOn
                           ? option.option_text_hindi || option.option_text
-                          : option.option_text}
-                      </span>
+                          : option.option_text) && (
+                          <span className="text-sm">
+                            {isToggleOn
+                              ? option.option_text_hindi || option.option_text
+                              : option.option_text}
+                          </span>
+                        )}
+
+                        {option.option_image && (
+                          <img
+                            src={getImageUrl(option.option_image)}
+                            alt="Option"
+                            className="max-w-xs max-h-40 rounded border object-contain"
+                          />
+                        )}
+                      </div>
                     </label>
                   );
                 })}

@@ -20,6 +20,7 @@ import {
   getApprovalRequestsService,
   approveModuleService,
   rejectModuleService,
+  syncAllFilesToChatbot,
 } from "../services/lmsService.js";
 import fs from "fs";
 import path from "path";
@@ -140,6 +141,7 @@ export class LMS {
         hasCertificate,
         quizAccessOnSubModuleCompletion,
         onBackShowSubModule,
+        isBadgeEnabled, // ✅ ADD THIS - Extract from request body
       } = req.body.module;
       const userName = req.user?.id || "system";
 
@@ -162,6 +164,7 @@ export class LMS {
           hasCertificate,
           quizAccessOnSubModuleCompletion,
           onBackShowSubModule,
+          isBadgeEnabled, // ✅ ADD THIS - Pass to service
         },
         userName,
       );
@@ -255,6 +258,49 @@ export class LMS {
     } catch (error) {
       console.error(error);
       res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  static async getModulesByEvent(req, res) {
+    try {
+      const { eventId, filterBadge = "true" } = req.query;
+
+      // Validate eventId
+      if (!eventId) {
+        return res.status(400).json({
+          success: false,
+          message: "Event ID is required",
+        });
+      }
+
+      // Validate eventId is a number
+      if (isNaN(eventId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid Event ID format",
+        });
+      }
+
+      // Parse filterBadge parameter (default to true)
+      const filterBadgeEnabled = filterBadge !== "false";
+
+      // Call service to get modules
+      const modules = await LMSService.getModulesByEvent(
+        parseInt(eventId),
+        filterBadgeEnabled,
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: "Modules fetched successfully",
+        data: modules,
+      });
+    } catch (error) {
+      console.error("Error fetching modules by event:", error);
+      return res.status(500).json({
+        success: false,
+        message: error.message || "Failed to fetch modules",
+      });
     }
   }
 }
@@ -704,7 +750,10 @@ export const generateDGXToken = async (req, res) => {
 
     const payload = {
       email: user.id,
+      // email: "prashantakumar.patil@presidencyuniversity.in",
+
       isAdmin: user.isAdmin,
+      // isAdmin: 1,
       time: Date.now(),
     };
 
@@ -786,6 +835,22 @@ export const rejectLMS = async (req, res) => {
     res.status(500).json({
       success: false,
       message: err.message,
+    });
+  }
+};
+
+export const syncLMSFiles = async (req, res) => {
+  try {
+    const uploadedBy = req.user?.id || "SYSTEM";
+
+    const result = await syncAllFilesToChatbot(uploadedBy);
+
+    return res.status(result.success ? 200 : 500).json(result);
+
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message
     });
   }
 };

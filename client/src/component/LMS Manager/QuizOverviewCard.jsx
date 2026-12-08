@@ -119,13 +119,13 @@ const QuizOverviewCard = ({
       console.log("🔥 API RESPONSE:", res);
 
       if (!res?.success) {
-        throw new Error(res?.message || "Failed to fetch quiz");
+        throw new Error(res?.message || "Please map the quiz");
       }
 
       const quiz = res?.data || [];
 
       console.log("🔥 QUIZ DATA:", quiz);
-      navigate("/quiz", {
+      navigate(`/quiz/${quiz.QuizID}`, {
         state: {
           quiz: {
             QuizID: quiz.QuizID,
@@ -133,6 +133,7 @@ const QuizOverviewCard = ({
             title: quiz.QuizName,
             QuizDuration: quiz.QuizDuration,
           },
+          moduleId,
 
           hasCertificate: Number(hasCertificate) === 1,
           eventType,

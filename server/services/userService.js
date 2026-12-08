@@ -12,6 +12,7 @@ import csv from "csv-parser";
 import mysql from "mysql2/promise";
 import axios from "axios";
 import { sendOtpSMS } from "../helper/smsService.js";
+import { sendApplicationMail } from "./mailService.js";
 
 const User = db.User;
 const RoleMaster = db.Role_Master;
@@ -22,7 +23,6 @@ const DistrictMaster = db.District_Master;
 const Event_Master = db.Event_Master;
 const UserEvents = db.UserEvents;
 const CollegeMaster = db.CollegeMaster;
-
 const JWT_SECRET = process.env.JWTSECRET;
 const BASE_LINK = process.env.RegistrationLink;
 const SIGNATURE = process.env.SIGNATURE;
@@ -665,8 +665,10 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       where: { EmailId: email, delStatus: 0 },
     });
 
+    // User not found
     if (!user) {
       logWarning(`Login failed for ${email} - user not found`);
+
       return {
         status: 200,
         response: {
@@ -677,6 +679,9 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       };
     }
 
+    console.log("🔐 USER PASSWORD DATE:", user.LastPasswordChangeDate);
+
+    // OTP verification
     if (user.MobileOTPVerified != 1 || user.EmailOTPVerified != 1) {
       logWarning(`Login blocked for ${email} - OTP not verified`);
 
@@ -694,29 +699,20 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       };
     }
 
-    if (!user) {
-      logWarning(`Login failed for ${email} - user not found`);
-      return {
-        status: 200,
-        response: {
-          success: false,
-          message: "Please try to login with correct credentials",
-          data: {},
-        },
-      };
-    }
-
     const storedPassword = (user.Password || "").trim();
+
     let isMatch = false;
 
     if (storedPassword.startsWith("$2")) {
       isMatch = await bcrypt.compare(password, storedPassword);
     } else {
+      // Support old plain passwords
       isMatch = password === storedPassword;
     }
 
     if (!isMatch) {
       logWarning(`Login failed for ${email} - invalid password`);
+
       return {
         status: 200,
         response: {
@@ -727,11 +723,74 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       };
     }
 
+    // ==========================================
+    // PASSWORD 45-DAY EXPIRY CHECK
+    // ==========================================
+
+    const PASSWORD_EXPIRY_DAYS = 45;
+
+    let passwordDaysRemaining = null;
+    let passwordExpiryDate = null;
+
+    if (user.LastPasswordChangeDate) {
+      const now = new Date();
+
+      const passwordChangedDate = new Date(user.LastPasswordChangeDate);
+
+      // Calculate expiry date
+      passwordExpiryDate = new Date(passwordChangedDate);
+      passwordExpiryDate.setDate(
+        passwordExpiryDate.getDate() + PASSWORD_EXPIRY_DAYS,
+      );
+
+      // Calculate days passed
+      const diffInMilliseconds = now.getTime() - passwordChangedDate.getTime();
+
+      const daysPassed = diffInMilliseconds / (1000 * 60 * 60 * 24);
+
+      // Calculate remaining days
+      passwordDaysRemaining = Math.max(
+        0,
+        Math.ceil(PASSWORD_EXPIRY_DAYS - daysPassed),
+      );
+
+      console.log("========== PASSWORD EXPIRY ==========");
+      console.log("Last Password Change:", passwordChangedDate);
+      console.log("Password Expiry Date:", passwordExpiryDate);
+      console.log("Days Passed:", daysPassed.toFixed(2));
+      console.log("Days Remaining:", passwordDaysRemaining);
+      console.log("====================================");
+
+      // Password expired
+      if (now >= passwordExpiryDate) {
+        logWarning(`Login denied for ${email} - password expired`);
+
+        return {
+          status: 200,
+          response: {
+            success: false,
+            message:
+              "Your password has expired. Please change your password to continue.",
+            data: {
+              passwordExpired: true,
+              daysRemaining: 0,
+              lastPasswordChangeDate: user.LastPasswordChangeDate,
+              passwordExpiryDate,
+            },
+          },
+        };
+      }
+    }
+
+    // ==========================================
+    // ACCESS EXPIRY
+    // ==========================================
+
     const { daysRemaining, expiryDate, canQuery } =
       await getRemainingAccessDays(user.UserID);
 
     console.log(
-      "🚀 ~ file: userService.js:410 ~ loginUser ~ daysRemaining:",
+      "🚀 ~ loginUser ~ daysRemaining:",
       daysRemaining,
       "expiryDate:",
       expiryDate,
@@ -739,6 +798,7 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
 
     if (daysRemaining != null && daysRemaining <= 0) {
       logWarning(`Login denied for ${email} - access expired`);
+
       return {
         status: 200,
         response: {
@@ -749,6 +809,10 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       };
     }
 
+    // ==========================================
+    // SUCCESSFUL LOGIN
+    // ==========================================
+
     const now = new Date();
 
     await User.update(
@@ -756,7 +820,11 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
         LastLoginDtTime: now,
         LoginCount: (user.LoginCount || 0) + 1,
       },
-      { where: { UserID: user.UserID } },
+      {
+        where: {
+          UserID: user.UserID,
+        },
+      },
     );
 
     await db.UserLoginLog.create({
@@ -773,18 +841,18 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       user: {
         id: user.EmailId,
         isAdmin: user.isAdmin,
+        RoleID: user.RoleID,
         uniqueId: user.UserID,
       },
     };
 
-    const authtoken = jwt.sign(payload, JWT_SECRET, { expiresIn: "12h" });
+    const authtoken = jwt.sign(payload, JWT_SECRET, {
+      expiresIn: "12h",
+    });
 
     const streakCount = await getUserStreak(user.UserID);
 
-    console.log(
-      "🚀 ~ file: userService.js:263 ~ loginUser ~ streakCount:",
-      streakCount,
-    );
+    console.log("🚀 ~ loginUser ~ streakCount:", streakCount);
 
     logInfo(
       `User logged in successfully: ${email}. Login count: ${
@@ -797,23 +865,38 @@ export const loginUser = async (email, password, ipAddress, deviceInfo) => {
       response: {
         success: true,
         message: "You logged in successfully",
+
         data: {
           authtoken,
           userID: user.UserID,
           flag: user.FlagPasswordChange,
           isAdmin: user.isAdmin,
+          RoleID: user.RoleID,
           isProfileImage: !!user.ProfilePicture,
+
           loginCount: (user.LoginCount || 0) + 1,
+
           lastLogin: now,
-          streakCount: streakCount, // ✅ Include streak count in response
-          daysRemaining: daysRemaining, // ✅ Include remaining access days
-          RegistrationnDate: user.AddOnDt, // ✅ Include registration date
-          canQuery: canQuery,
+
+          streakCount,
+
+          // Existing access days
+          daysRemaining: daysRemaining,
+
+          // NEW password days
+          passwordDaysRemaining,
+
+          passwordExpiryDate,
+
+          RegistrationnDate: user.AddOnDt,
+
+          canQuery,
         },
       },
     };
   } catch (error) {
     logError("LOGIN ERROR:", error);
+
     return {
       status: 500,
       response: {
@@ -1445,6 +1528,7 @@ export const getUserByEmail = async (email) => {
         "AddOnDt",
         "Gender",
         "UserDescription",
+        "RoleID",
       ],
     });
 
@@ -1554,6 +1638,7 @@ export const changeUserPassword = async (
 
     await user.update({
       Password: hashedPassword,
+      LastPasswordChangeDate: new Date(),
       FlagPasswordChange: 1,
       AuthLstEdt: user.UserID,
       editOnDt: new Date(),
@@ -1819,8 +1904,11 @@ export const resetPasswordService = async (
     }
 
     // Validate signature (coming only from env, not frontend)
-    if (!SIGNATURE || SIGNATURE !== process.env.SIGNATURE) {
-      return { success: false, message: "This link is not valid" };
+    if (!SIGNATURE || signature !== SIGNATURE) {
+      return {
+        success: false,
+        message: "This link is not valid",
+      };
     }
 
     // Hash new password
@@ -1828,14 +1916,56 @@ export const resetPasswordService = async (
     const hashedPassword = await bcrypt.hash(password, salt);
 
     // Update user record
+
+    const resetDateTime = new Date();
+
     await user.update({
       Password: hashedPassword,
+      LastPasswordChangeDate: resetDateTime,
       AuthLstEdt: user.UserID,
-      editOnDt: new Date(),
+      editOnDt: resetDateTime,
       FlagPasswordChange: 1,
     });
 
-    return { success: true, message: "Password reset successfully" };
+    // Send password reset confirmation email
+    let mailResult = { success: false };
+
+    try {
+      const loginLink = `${BASE_LINK.replace(/\/+$/, "")}/SignInn`;
+
+      mailResult = await sendApplicationMail({
+        templateCode: "PASSWORD_RESET_SUCCESS",
+        userId: user.UserID,
+        recipientEmail: user.EmailId,
+        userMailType: "PASSWORD_RESET_SUCCESS",
+        authUserId: "Server",
+
+        data: {
+          user_name: user.Name,
+          reset_date_time: resetDateTime.toLocaleString("en-IN", {
+            timeZone: "Asia/Kolkata",
+          }),
+          login_url: loginLink,
+          support_email: process.env.ADMIN_GMAIL_STATUS_MAIL,
+          platform_name: "DGX Community",
+        },
+      });
+
+      console.log("PASSWORD RESET CONFIRMATION MAIL:", mailResult);
+    } catch (mailError) {
+      console.error("Password reset confirmation email error:", mailError);
+    }
+
+    // Password reset remains successful even if confirmation email fails.
+    return {
+      success: true,
+      message: mailResult.success
+        ? "Password reset successfully. Confirmation email sent."
+        : "Password reset successfully, but confirmation email could not be sent.",
+      data: {
+        emailSent: mailResult.success,
+      },
+    };
   } catch (error) {
     console.error("Error in resetPasswordService:", error);
     return { success: false, message: "Something went wrong" };
@@ -2257,7 +2387,7 @@ export const addUserService = async (userData, userInfo) => {
           Designation,
           IsTestUser,
 
-          isAdmin: roleId || null,
+          RoleID: roleId || null,
 
           ReferalNumberCount: referalNumberCount,
           ReferalNumber: referCode,
@@ -2326,113 +2456,49 @@ export const addUserService = async (userData, userInfo) => {
 
     const loginLink = `${BASE_LINK}/SignInn`;
 
-    const plainTextMessage = `
-Congratulations ${Name} 🎉
-
-Welcome to the LMS Platform!
-
-Your account has been created successfully.
-
-Login Credentials:
-
-Email: ${EmailId}
-Temporary Password: ${plainPassword}
-
-Login Here:
-${loginLink}
-
-Please change your password after first login.
-
-Thanks,
-GI Team
-`;
-
-    const htmlContent = `
-<div style="font-family: Arial, sans-serif; padding:20px; background:#f9fafb;">
-  
-  <div 
-    style="
-      max-width:600px;
-      margin:auto;
-      background:white;
-      padding:30px;
-      border-radius:10px;
-      box-shadow:0 2px 10px rgba(0,0,0,0.08);
-    "
-  >
-    
-    <h2 style="color:#2563eb;">
-      Welcome to LMS Platform 🎉
-    </h2>
-
-    <p>Hello <b>${Name}</b>,</p>
-
-    <p>
-      Your account has been created successfully by the admin.
-    </p>
-
-    <div 
-      style="
-        background:#f3f4f6;
-        padding:15px;
-        border-radius:8px;
-        margin-top:20px;
-      "
-    >
-      <p>
-        <b>Email:</b> ${EmailId}
-      </p>
-
-      <p>
-        <b>Temporary Password:</b> ${plainPassword}
-      </p>
-    </div>
-
-    <div style="margin-top:30px;">
-      <a 
-        href="${loginLink}"
-        style="
-          display:inline-block;
-          padding:12px 24px;
-          background:#2563eb;
-          color:white;
-          text-decoration:none;
-          border-radius:6px;
-          font-weight:bold;
-        "
-      >
-        Login Now
-      </a>
-    </div>
-
-    <p style="margin-top:25px;">
-      Please change your password after your first login.
-    </p>
-
-    <br/>
-
-    <p>
-      Thanks,<br/>
-      GI Team
-    </p>
-  </div>
-</div>
-`;
-
-    /* ================= SEND MAIL ================= */
-
     let mailSent = { success: false };
 
     try {
-      mailSent = await mailSender(EmailId, plainTextMessage, htmlContent);
+      mailSent = await sendApplicationMail({
+        templateCode: "USER_WELCOME",
 
+        // User information
+        userId: newUser.UserID,
+        recipientEmail: newUser.EmailId,
+
+        // Log information
+        userMailType: "WELCOME",
+        authUserId: userInfo?.id || "SYSTEM",
+
+        // Dynamic HTML placeholders
+        data: {
+          user_name: newUser.Name,
+          login_id: newUser.EmailId,
+          temporary_password: plainPassword,
+          login_url: loginLink,
+          support_email: "support@mpitup.in",
+          platform_name: "LMS Team",
+        },
+      });
+      console.log("========== WELCOME MAIL DEBUG ==========");
+      console.log("TemplateCode:", "USER_WELCOME");
+      console.log("Recipient:", newUser.EmailId);
+      console.log("UserID:", newUser.UserID);
+      console.log("LoginLink:", loginLink);
+      console.log("========================================");
+      console.log("WELCOME MAIL RESULT:", mailSent);
       if (mailSent.success) {
-        logInfo(`User created & mail sent: ${EmailId}`);
+        logInfo(`User created & welcome email sent: ${EmailId}`);
       } else {
-        logWarning(`User created but mail failed: ${EmailId}`);
+        logWarning(`User created but welcome email failed: ${EmailId}`);
       }
     } catch (mailErr) {
-      logError("MAIL ERROR:", mailErr);
+      logError("WELCOME EMAIL ERROR:", mailErr);
+
+      mailSent = {
+        success: false,
+        error: mailErr.message,
+      };
     }
 
     /* ================= FINAL RESPONSE ================= */
@@ -2447,7 +2513,6 @@ GI Team
       data: {
         UserID: newUser.UserID,
         EmailId,
-        plainPassword,
         roleId,
         roleName,
       },
@@ -2498,6 +2563,199 @@ export const sendContactEmailService = async (name, email, message) => {
   return { success: true, message: "Your message has been sent successfully" };
 };
 
+// export const passwordRecovery = async (email) => {
+//   try {
+//     const user = await User.findOne({
+//       where: { EmailId: email, delStatus: 0 },
+//       attributes: [
+//         "UserID",
+//         "EmailId",
+//         "Name",
+//         "MobileOTPVerified",
+//         "EmailOTPVerified",
+//       ],
+//     });
+
+//     if (!user) {
+//       logWarning(`Password recovery failed: User not found for ${email}`);
+//       return {
+//         status: 200,
+//         response: {
+//           success: false,
+//           message: "User not found",
+//           data: {},
+//         },
+//       };
+//     }
+//     if (user.MobileOTPVerified != 1 || user.EmailOTPVerified != 1) {
+//       logWarning(`Password recovery blocked for ${email} - OTP not verified`);
+
+//       return {
+//         status: 200,
+//         response: {
+//           success: false,
+//           message:
+//             "User not fully verified. Please verify your email and mobile OTP first.",
+//           data: {
+//             isMobileVerified: user.MobileOTPVerified,
+//             isEmailVerified: user.EmailOTPVerified,
+//           },
+//         },
+//       };
+//     }
+
+//     // Encrypt only the email
+//     const encryptedEmail = await encrypt(email);
+
+//     await user.update({
+//       FlagPasswordChange: 2,
+//       AuthLstEdt: "Server",
+//       editOnDt: new Date(),
+//     });
+
+//     const registrationLink = `${BASE_LINK}ResetPassword?email=${encryptedEmail}&signature=${SIGNATURE}`;
+
+//     const message = `Hello ${user.Name},
+
+// We're here to help you regain access to your account on the "AI Awareness for All".
+
+// To reset your password, click the link below:
+// ${registrationLink}
+
+// Important Tips:
+// - Use a unique password
+// - Mix letters, numbers, and special characters
+// - Never share your password or reset link
+
+// If you did not request this, please ignore this email. Your account remains secure.
+
+// Thank you,
+// The DGX Community Team`;
+
+//     const htmlContent = `
+// <!DOCTYPE html>
+// <html>
+
+// <head>
+//   <meta charset="UTF-8">
+//   <title>Reset Password</title>
+// </head>
+
+// <body style="margin:0; padding:0; font-family:Trebuchet MS, sans-serif; background:#f4f4f4;">
+
+//   <table width="100%" cellpadding="0" cellspacing="0" border="0">
+//     <tr>
+//       <td align="center">
+
+//         <table width="600" cellpadding="20" cellspacing="0" border="0" style="margin-top:40px; border-radius:8px;
+// background:
+// linear-gradient(rgba(250,251,245,0.9), rgba(250,251,245,0.9)),
+// url('logo.jpg') no-repeat center center;
+// background-size: cover;background-size: 50%;">
+
+//           <!-- Header -->
+//           <tr>
+//             <td align="center" style="background:#ffffff; color:#fe4009; font-size:24px; font-weight:bold;">
+//               <table cellpadding="0" cellspacing="0" border="0" align="center">
+//                 <tr>
+//                   <td align="center" style="padding-top:5px;">
+//                     Reset Password
+//                   </td>
+//                 </tr>
+//               </table>
+//             </td>
+//           </tr>
+
+//           <!-- Body -->
+//           <tr>
+//             <td style="color:#333; font-size:16px; line-height:1.6;">
+//               <p>Dear <strong>${user.Name}</strong>,</p>
+
+//               <p>We're here to help you regain access to your account on the "LMS Platform".</p>
+//               <p>To reset your password, please click the button below:</p>
+
+//               <p style="text-align:center">
+//                 <a target="_blank"
+//                   style="display:inline-block;padding:12px 24px;background-color:#fe4009;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;font-size:14px"
+//                   href="${registrationLink}">
+//                   Reset Your Password
+//                 </a>
+//               </p>
+
+//               <p><strong>Important Tips for Keeping Your Password Safe:</strong></p>
+//               <ul>
+//                 <li>Use a unique password that you don’t use for other accounts.</li>
+//                 <li>Your password must contain at least one uppercase letter, one lowercase letter, one number, and one special character.</li>
+//                 <li>Avoid sharing your password with anyone.</li>
+//               </ul>
+
+//               <p><strong>Important Information:</strong></p>
+//               <ul>
+//                 <li>For your safety, never share your reset link or password with anyone.</li>
+//               </ul>
+
+//               <p>If you did not request a password reset, please ignore this email. Your account remains secure.</p>
+//               <p>If you have any further questions or need assistance, feel free to reach out to our support team.</p>
+//               <p>We’re excited to have you back in the community!</p>
+
+//               <p>Regards,<br><strong>GI</strong> Team</p>
+//             </td>
+//           </tr>
+
+//           <!-- Footer -->
+//           <tr>
+//             <td align="center" style="font-size:12px; color:#999;">
+//               © 2026 TEAM-GI. All rights reserved.
+//             </td>
+//           </tr>
+
+//         </table>
+
+//       </td>
+//     </tr>
+//   </table>
+
+// </body>
+
+// </html>
+// `;
+
+//     const mailsent = await mailSender(email, message, htmlContent);
+
+//     if (mailsent.success) {
+//       logInfo(`Password reset link sent successfully to ${email}`);
+//       return {
+//         status: 200,
+//         response: {
+//           success: true,
+//           message: "Mail sent successfully",
+//           data: { registrationLink },
+//         },
+//       };
+//     } else {
+//       logError(new Error("Mail isn't sent successfully"));
+//       return {
+//         status: 200,
+//         response: {
+//           success: false,
+//           message: "Mail isn't sent successfully",
+//           data: {},
+//         },
+//       };
+//     }
+//   } catch (error) {
+//     logError(error);
+//     return {
+//       status: 500,
+//       response: {
+//         success: false,
+//         message: "Something went wrong, please try again",
+//         data: {},
+//       },
+//     };
+//   }
+// };
+
 export const passwordRecovery = async (email) => {
   try {
     const user = await User.findOne({
@@ -2513,6 +2771,7 @@ export const passwordRecovery = async (email) => {
 
     if (!user) {
       logWarning(`Password recovery failed: User not found for ${email}`);
+
       return {
         status: 200,
         response: {
@@ -2522,6 +2781,7 @@ export const passwordRecovery = async (email) => {
         },
       };
     }
+
     if (user.MobileOTPVerified != 1 || user.EmailOTPVerified != 1) {
       logWarning(`Password recovery blocked for ${email} - OTP not verified`);
 
@@ -2539,136 +2799,50 @@ export const passwordRecovery = async (email) => {
       };
     }
 
-    // Encrypt only the email
+    // Encrypt email
     const encryptedEmail = await encrypt(email);
 
+    // Update password recovery status
     await user.update({
       FlagPasswordChange: 2,
       AuthLstEdt: "Server",
       editOnDt: new Date(),
     });
 
-    const registrationLink = `${BASE_LINK}ResetPassword?email=${encryptedEmail}&signature=${SIGNATURE}`;
+    // Generate reset password URL
+    const baseLink = BASE_LINK.replace(/\/+$/, "");
 
-    const message = `Hello ${user.Name},
+    const registrationLink =
+      `${baseLink}/ResetPassword?email=${encodeURIComponent(encryptedEmail)}` +
+      `&signature=${encodeURIComponent(SIGNATURE)}`;
 
-We're here to help you regain access to your account on the "AI Awareness for All". 
+    // Send using centralized email template service
+    const mailResult = await sendApplicationMail({
+      templateCode: "FORGOT_PASSWORD",
+      userId: user.UserID,
+      recipientEmail: user.EmailId,
+      userMailType: "FORGOT_PASSWORD",
+      authUserId: "Server",
+      data: {
+        user_name: user.Name,
+        reset_link: registrationLink,
+        link_expiry_time: "30 minutes",
+        support_email: "support@mpitup.in",
+        platform_name: "LMS",
+      },
+    });
 
-To reset your password, click the link below:
-${registrationLink}
+    if (!mailResult.success) {
+      console.error("========== PASSWORD RESET MAIL FAILED ==========");
+      console.error("Recipient:", email);
+      console.error("Template:", "FORGOT_PASSWORD");
+      console.error("Error:", mailResult.error);
+      console.error("Details:", mailResult.details);
+      console.error("Request ID:", mailResult.requestId);
+      console.error("=================================================");
 
-Important Tips:
-- Use a unique password
-- Mix letters, numbers, and special characters
-- Never share your password or reset link
+      logError(`Password reset email failed for ${email}: ${mailResult.error}`);
 
-If you did not request this, please ignore this email. Your account remains secure.
-
-Thank you,
-The DGX Community Team`;
-
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-
-<head>
-  <meta charset="UTF-8">
-  <title>Reset Password</title>
-</head>
-
-<body style="margin:0; padding:0; font-family:Trebuchet MS, sans-serif; background:#f4f4f4;">
-
-  <table width="100%" cellpadding="0" cellspacing="0" border="0">
-    <tr>
-      <td align="center">
-
-        <table width="600" cellpadding="20" cellspacing="0" border="0" style="margin-top:40px; border-radius:8px;
-background:
-linear-gradient(rgba(250,251,245,0.9), rgba(250,251,245,0.9)),
-url('logo.jpg') no-repeat center center;
-background-size: cover;background-size: 50%;">
-
-          <!-- Header -->
-          <tr>
-            <td align="center" style="background:#ffffff; color:#fe4009; font-size:24px; font-weight:bold;">
-              <table cellpadding="0" cellspacing="0" border="0" align="center">
-                <tr>
-                  <td align="center" style="padding-top:5px;">
-                    Reset Password
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- Body -->
-          <tr>
-            <td style="color:#333; font-size:16px; line-height:1.6;">
-              <p>Dear <strong>${user.Name}</strong>,</p>
-
-              <p>We're here to help you regain access to your account on the "LMS Platform".</p>
-              <p>To reset your password, please click the button below:</p>
-
-              <p style="text-align:center">
-                <a target="_blank"
-                  style="display:inline-block;padding:12px 24px;background-color:#fe4009;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;font-size:14px"
-                  href="${registrationLink}">
-                  Reset Your Password
-                </a>
-              </p>
-
-              <p><strong>Important Tips for Keeping Your Password Safe:</strong></p>
-              <ul>
-                <li>Use a unique password that you don’t use for other accounts.</li>
-                <li>Your password must contain at least one uppercase letter, one lowercase letter, one number, and one special character.</li>
-                <li>Avoid sharing your password with anyone.</li>
-              </ul>
-
-              <p><strong>Important Information:</strong></p>
-              <ul>
-                <li>For your safety, never share your reset link or password with anyone.</li>
-              </ul>
-
-              <p>If you did not request a password reset, please ignore this email. Your account remains secure.</p>
-              <p>If you have any further questions or need assistance, feel free to reach out to our support team.</p>
-              <p>We’re excited to have you back in the community!</p>
-
-              <p>Regards,<br><strong>TEAM - GI</strong> Team</p>
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td align="center" style="font-size:12px; color:#999;">
-              © 2026 TEAM-GI. All rights reserved.
-            </td>
-          </tr>
-
-        </table>
-
-      </td>
-    </tr>
-  </table>
-
-</body>
-
-</html>
-`;
-
-    const mailsent = await mailSender(email, message, htmlContent);
-
-    if (mailsent.success) {
-      logInfo(`Password reset link sent successfully to ${email}`);
-      return {
-        status: 200,
-        response: {
-          success: true,
-          message: "Mail sent successfully",
-          data: { registrationLink },
-        },
-      };
-    } else {
-      logError(new Error("Mail isn't sent successfully"));
       return {
         status: 200,
         response: {
@@ -2678,8 +2852,32 @@ background-size: cover;background-size: 50%;">
         },
       };
     }
+
+    // EMAIL SENT SUCCESSFULLY
+    logInfo(`Password reset email sent successfully to ${email}`);
+
+    return {
+      status: 200,
+      response: {
+        success: true,
+        message: "Password recovery email sent successfully",
+        data: {},
+      },
+    };
+
+    logError(`Password reset email failed for ${email}: ${mailResult.error}`);
+
+    return {
+      status: 200,
+      response: {
+        success: false,
+        message: "Mail isn't sent successfully",
+        data: {},
+      },
+    };
   } catch (error) {
     logError(error);
+
     return {
       status: 500,
       response: {
@@ -3633,8 +3831,7 @@ export const userRegisteration = async (payload) => {
       password,
     } = payload;
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-
+    // 1. Check existing user FIRST
     const existingUser = await User.findOne({
       where: {
         EmailId: email,
@@ -3642,8 +3839,9 @@ export const userRegisteration = async (payload) => {
       },
     });
 
+    // 2. Existing user
     if (existingUser) {
-      /* ================= VERIFIED USER ================= */
+      /* VERIFIED USER */
       if (
         existingUser.MobileOTPVerified === true &&
         existingUser.EmailOTPVerified === true
@@ -3656,7 +3854,6 @@ export const userRegisteration = async (payload) => {
 
       const currentAttempts = existingUser.OTPResendAttempts || 0;
 
-      /* 🚫 BLOCK CHECK (SAME AS RESEND API) */
       if (currentAttempts >= MAX_RESENDS) {
         return {
           success: false,
@@ -3667,10 +3864,11 @@ export const userRegisteration = async (payload) => {
         };
       }
 
-      /* 🔢 NEXT ATTEMPT */
       const nextAttempts = currentAttempts + 1;
 
-      /* ================= UPDATE USER ================= */
+      // Hash ONLY because we are actually updating this existing user
+      const hashedPassword = await bcrypt.hash(password, 10);
+
       await existingUser.update({
         Name: fullName,
         Password: hashedPassword,
@@ -3689,7 +3887,6 @@ export const userRegisteration = async (payload) => {
         incrementResend: false,
       });
 
-      /* 🚨 FINAL STATE CHECK */
       if (nextAttempts >= MAX_RESENDS) {
         return {
           success: true,
@@ -3714,9 +3911,8 @@ export const userRegisteration = async (payload) => {
       };
     }
 
-    /* ===================================================== */
-    /* NEW USER REGISTRATION                                 */
-    /* ===================================================== */
+    // 3. New user → hash password here
+    const hashedPassword = await bcrypt.hash(password, 10);
 
     const otp = generateOTP();
 
@@ -3753,15 +3949,13 @@ export const userRegisteration = async (payload) => {
       reg_mail_send_status: 1,
       OTPResendAttempts: 1,
 
-      EventType: 1, // can be removed later if no longer used
+      EventType: 1,
     });
 
-    /* UPDATE AUTHADD */
     await newUser.update({
       AuthAdd: newUser.UserID,
     });
 
-    /* INSERT USER EVENT */
     await UserEvents.create({
       UserID: newUser.UserID,
       EventID: 1,
@@ -3769,15 +3963,6 @@ export const userRegisteration = async (payload) => {
       AddOnDt: new Date(),
       delStatus: 0,
     });
-
-    /* UPDATE AUTHADD */
-    await newUser.update({
-      AuthAdd: newUser.UserID,
-    });
-
-    /* SEND EMAIL (ASYNC) */
-    const message = `Your OTP is ${otp}`;
-    const htmlContent = generateOtpEmailTemplate(fullName, otp);
 
     setImmediate(() => {
       sendOtpToUser({
@@ -4302,6 +4487,8 @@ export const uploadUsersCsvServiceV3 = async (
   filePath,
   authUserId,
   fileName,
+  roleId,
+  sendWelcomeMail,
 ) => {
   const rawConnection = await sequelize.connectionManager.getConnection();
   const connection = rawConnection.promise();
@@ -4312,60 +4499,70 @@ export const uploadUsersCsvServiceV3 = async (
     await connection.query("SET foreign_key_checks = 0");
 
     const loadSql = `
-      LOAD DATA LOCAL INFILE '${path.resolve(filePath).replace(/'/g, "\\'")}'
-      INTO TABLE Community_User
-      FIELDS TERMINATED BY ','
-      ENCLOSED BY '"'
-      LINES TERMINATED BY '\\n'
-      IGNORE 1 ROWS
-      (Name, EmailId, MobileNumber, Gender, @DistrictName, CollegeName, @QualificationName)
-      SET
-        State = 'UTTAR PRADESH',
+        LOAD DATA LOCAL INFILE '${path.resolve(filePath).replace(/'/g, "\\'")}'
+        INTO TABLE Community_User
+        FIELDS TERMINATED BY ','
+        ENCLOSED BY '"'
+        LINES TERMINATED BY '\\n'
+        IGNORE 1 ROWS
 
-        DistrictID = (
-          SELECT DistrictID
-          FROM district_master
-          WHERE LOWER(DistrictName) = LOWER(@DistrictName)
-          LIMIT 1
-        ),
+        (
+          @SNo,
+          Name,
+          EmailId,
+          MobileNumber,
+          Gender,
+          @QualificationName,
+          Designation,
+          Category,
+          @State,
+          @DistrictName,
+          CollegeName
+        )
 
-         QualificationID = (
-          SELECT QualificationID
-          FROM qualification
-          WHERE LOWER(TRIM(QualificationName)) =
-                LOWER(
-                  TRIM(
-                    REPLACE(
-                      REPLACE(
-                        REPLACE(@QualificationName, '\r', ''),
-                      '\n', ''),
-                    '\t', '')
-                  )
-                )
-          LIMIT 1
-        ),
+        SET
+          State = UPPER(TRIM(REPLACE(@State, '\\r', ''))),
 
-        Category = 'Student',
-        Designation = 'Student',
-        ReferalNumberCount = 0,
-        ReferalNumber = 'CSVREGISTERATION',
+          DistrictID = (
+            SELECT DistrictID
+            FROM district_master
+            WHERE LOWER(TRIM(DistrictName)) =
+                  LOWER(TRIM(REPLACE(@DistrictName, '\\r', '')))
+              AND LOWER(TRIM(State)) =
+                  LOWER(TRIM(REPLACE(@State, '\\r', '')))
+            LIMIT 1
+          ),
 
-        -- PASSWORD GENERATED FROM NAME + MOBILE
-        Password = CONCAT(LEFT(REPLACE(Name,' ',''), 3),'@',RIGHT(MobileNumber, 4)),
+          QualificationID = (
+            SELECT QualificationID
+            FROM qualification
+            WHERE LOWER(TRIM(QualificationName)) =
+                  LOWER(TRIM(REPLACE(@QualificationName, '\\r', '')))
+            LIMIT 1
+          ),
 
-        AuthAdd = '${authUserId}',
-        UploadFilePath = '${filePath}',
-        UploadFileName = '${fileName}',
-        FlagPasswordChange = 0,
-        AddOnDt = NOW(),
-        delStatus = 0,
-        isAdmin = 2,
-        MobileOTPVerified = 1,
-        EmailOTPVerified = 1,
-        OTPverifyStatus = 'active',
-        Remark = 'Csv uploaded student successful'
-    `;
+          ReferalNumberCount = 0,
+          ReferalNumber = 'CSVREGISTERATION',
 
+          Password = CONCAT(
+            LEFT(REPLACE(Name, ' ', ''), 3),
+            '@',
+            RIGHT(MobileNumber, 4)
+          ),
+
+          AuthAdd = '${authUserId}',
+          UploadFilePath = '${filePath}',
+          UploadFileName = '${fileName}',
+          FlagPasswordChange = 0,
+          AddOnDt = NOW(),
+          delStatus = 0,
+          RoleID = '${roleId}',
+          isAdmin = 2,
+          MobileOTPVerified = 1,
+          EmailOTPVerified = 1,
+          OTPverifyStatus = 'active',
+          Remark = 'Csv uploaded student successful'
+      `;
     const [result] = await connection.query({
       sql: loadSql,
       infileStreamFactory: () => fs.createReadStream(filePath),
@@ -4388,11 +4585,91 @@ export const uploadUsersCsvServiceV3 = async (
 
     await connection.query(updateSql);
 
+    // Fetch users inserted by this CSV upload
+    const [insertedUsers] = await connection.query(
+      `
+    SELECT
+      UserID,
+      Name,
+      EmailId,
+      MobileNumber,
+      Password
+    FROM Community_User
+    WHERE UploadFileName = ?
+      AND AuthAdd = ?
+      AND AddOnDt >= NOW() - INTERVAL 5 SECOND
+      AND delStatus = 0
+  `,
+      [fileName, authUserId],
+    );
+
     await connection.query("COMMIT");
+
+    let mailSummary = {
+      attempted: 0,
+      sent: 0,
+      failed: 0,
+    };
+
+    if (sendWelcomeMail) {
+      const loginLink =
+        process.env.LOGIN_LINK ||
+        `${(process.env.FRONTEND_URL || "").replace(/\/+$/, "")}/SignInn`;
+
+      for (const user of insertedUsers) {
+        if (!user.EmailId) continue;
+
+        mailSummary.attempted++;
+
+        try {
+          const mailResult = await sendApplicationMail({
+            templateCode: "USER_WELCOME",
+
+            userId: user.UserID,
+
+            recipientEmail: user.EmailId,
+
+            userMailType: "WELCOME",
+
+            authUserId: authUserId || "SYSTEM",
+
+            data: {
+              user_name: user.Name,
+              login_id: user.EmailId,
+              temporary_password: user.Password,
+              login_url: loginLink,
+              support_email: process.env.ADMIN_GMAIL_STATUS_MAIL,
+              platform_name: "DGX Community",
+            },
+          });
+
+          if (mailResult.success) {
+            mailSummary.sent++;
+            console.log(`Welcome email sent: ${user.EmailId}`);
+          } else {
+            mailSummary.failed++;
+            console.error(
+              `Welcome email failed: ${user.EmailId}`,
+              mailResult.error,
+            );
+          }
+        } catch (mailError) {
+          mailSummary.failed++;
+          console.error(
+            `Welcome email error: ${user.EmailId}`,
+            mailError.message,
+          );
+        }
+      }
+    }
 
     return {
       success: true,
-      inserted: result.affectedRows,
+      inserted: insertedUsers.length,
+      welcomeMail: {
+        enabled: sendWelcomeMail,
+        ...mailSummary,
+      },
     };
   } catch (error) {
     await connection.query("ROLLBACK").catch(() => {});
@@ -4640,7 +4917,6 @@ export const autoLoginUser = async (
       };
     }
 
-    // ✅ Find user using StdID + CollegeID
     const user = await User.findOne({
       where: {
         StdID: stdId,
@@ -4894,6 +5170,302 @@ export const autoLoginUser = async (
     };
   }
 };
+
+// export const autoLoginUser = async (
+//   stdId,
+//   collegeName,
+//   ipAddress,
+//   deviceInfo,
+//   moduleId,
+//   subModuleId,
+// ) => {
+//   try {
+//     // ✅ Find college first
+
+//     console.log("=================================");
+//     console.log("AUTO LOGIN SERVICE");
+//     console.log("=================================");
+
+//     console.log("stdId:", stdId);
+//     console.log("collegeName:", collegeName);
+//     console.log("moduleId:", moduleId);
+//     console.log("subModuleId:", subModuleId);
+//     const college = await CollegeMaster.findOne({
+//       where: {
+//         CollegeShortName: collegeName,
+//         delStatus: 0,
+//       },
+//     });
+
+//     if (!college) {
+//       return {
+//         status: 200,
+//         response: {
+//           success: false,
+//           message: "Invalid college",
+//           data: {},
+//         },
+//       };
+//     }
+
+//     // ✅ Find user using StdID + CollegeID
+//     const user = await User.findOne({
+//       where: {
+//         StdID: stdId,
+//         CollegeID: college.CollegeID,
+//         delStatus: 0,
+//       },
+//     });
+
+//     console.log("USER RESULT:", user ? user.toJSON() : null);
+
+//     let finalUser = user;
+
+//     if (!finalUser) {
+//       try {
+//         // ===============================
+//         // FETCH STUDENT FROM ERP
+//         // ===============================
+//         console.log("STD ID:", stdId);
+//         const response = await axios.get(
+//           `https://demo.servergi.com:8071/DashBoardG6APIGIVEMP/api/MobileFees/StdEmpInfo/${stdId}`,
+//           {
+//             headers: {
+//               "User-id": stdId,
+//             },
+//           },
+//         );
+
+//         console.log("ERP RESPONSE DATA:", response.data);
+
+//         const studentData = response.data?.[0];
+
+//         if (!studentData || !studentData.student_Name) {
+//           return {
+//             status: 200,
+//             response: {
+//               success: false,
+//               message: "Student not found in ERP",
+//               data: {},
+//             },
+//           };
+//         }
+
+//         const erpCollege = await CollegeMaster.findOne({
+//           where: {
+//             CollegeShortName: studentData.college,
+//             delStatus: 0,
+//           },
+//         });
+
+//         console.log("COLLEGE RESULT:", college ? college.toJSON() : null);
+
+//         if (!erpCollege) {
+//           return {
+//             status: 200,
+//             response: {
+//               success: false,
+//               message: "ERP college not mapped",
+//               data: {},
+//             },
+//           };
+//         }
+//         // ===============================
+//         // CREATE USER
+//         // ===============================
+
+//         finalUser = await User.create({
+//           // =========================
+//           // BASIC INFO
+//           // =========================
+
+//           Name: studentData.student_Name,
+
+//           EmailId: studentData.email || "",
+
+//           MobileNumber: studentData.mobile || "",
+
+//           Gender: studentData.sex || "",
+
+//           StdID: stdId,
+
+//           // =========================
+//           // COLLEGE
+//           // =========================
+
+//           CollegeID: erpCollege.CollegeID,
+
+//           CollegeName: erpCollege.CollegeName,
+
+//           // =========================
+//           // USER ROLE
+//           // =========================
+
+//           Category: "Student",
+
+//           Designation: "Student",
+
+//           isAdmin: 2,
+
+//           // =========================
+//           // REFERRAL
+//           // =========================
+
+//           ReferalNumberCount: 0,
+
+//           ReferalNumber: "AUTOLOGINREG",
+
+//           // =========================
+//           // SECURITY
+//           // =========================
+
+//           Password: "Password@123",
+
+//           FlagPasswordChange: 1,
+
+//           // =========================
+//           // OTP
+//           // =========================
+
+//           MobileOTPVerified: 1,
+
+//           EmailOTPVerified: 1,
+
+//           OTPverifyStatus: "active",
+
+//           OTPAttempts: 0,
+
+//           // =========================
+//           // LOGIN
+//           // =========================
+
+//           LoginCount: 0,
+
+//           LastLoginDtTime: new Date(),
+
+//           // =========================
+//           // SYSTEM
+//           // =========================
+
+//           AuthAdd: "SYSTEM",
+
+//           AddOnDt: new Date(),
+
+//           delStatus: 0,
+//         });
+
+//         console.log("NEW USER CREATED");
+//       } catch (erpError) {
+//         console.error("ERP FETCH ERROR:", erpError);
+
+//         return {
+//           status: 500,
+//           response: {
+//             success: false,
+//             message: "ERP fetch failed",
+//             data: {},
+//           },
+//         };
+//       }
+//     }
+
+//     // ✅ OTP Check
+//     if (finalUser.MobileOTPVerified != 1 || finalUser.EmailOTPVerified != 1) {
+//       return {
+//         status: 200,
+//         response: {
+//           success: false,
+//           message: "User not verified",
+//           data: {},
+//         },
+//       };
+//     }
+
+//     // ✅ Access Check
+//     const { daysRemaining, expiryDate, canQuery } =
+//       await getRemainingAccessDays(finalUser.UserID);
+
+//     if (daysRemaining != null && daysRemaining <= 0) {
+//       return {
+//         status: 200,
+//         response: {
+//           success: false,
+//           message: "Access expired",
+//           data: {},
+//         },
+//       };
+//     }
+
+//     const now = new Date();
+
+//     // ✅ Update login stats
+//     await User.update(
+//       {
+//         LastLoginDtTime: now,
+//         LoginCount: (finalUser.LoginCount || 0) + 1,
+//       },
+//       { where: { UserID: finalUser.UserID } },
+//     );
+
+//     // ✅ Login log
+//     await db.UserLoginLog.create({
+//       UserID: finalUser.UserID,
+//       LogInDateTime: now,
+//       IPAddress: ipAddress,
+//       DeviceInfo: JSON.stringify(deviceInfo),
+//       AddOnDt: now,
+//       delStatus: 0,
+//     });
+
+//     // ✅ JWT
+//     const payload = {
+//       user: {
+//         id: finalUser.EmailId,
+//         isAdmin: finalUser.isAdmin,
+//         uniqueId: finalUser.UserID,
+//       },
+//     };
+
+//     const authtoken = jwt.sign(payload, JWT_SECRET, {
+//       expiresIn: "12h",
+//     });
+
+//     const streakCount = await getUserStreak(finalUser.UserID);
+
+//     return {
+//       status: 200,
+//       response: {
+//         success: true,
+//         message: "Auto login success",
+//         data: {
+//           authtoken,
+//           userID: finalUser.UserID,
+//           flag: finalUser.FlagPasswordChange,
+//           isAdmin: finalUser.isAdmin,
+//           loginCount: (finalUser.LoginCount || 0) + 1,
+//           streakCount,
+//           daysRemaining,
+//           canQuery,
+//           moduleId,
+//           subModuleId,
+//           collegeId: college.CollegeID,
+//           collegeName: college.CollegeShortName,
+//         },
+//       },
+//     };
+//   } catch (error) {
+//     console.error("AUTO LOGIN ERROR:", error);
+
+//     return {
+//       status: 500,
+//       response: {
+//         success: false,
+//         message: "Something went wrong",
+//         data: {},
+//       },
+//     };
+//   }
+// };
 
 export const getUserEventsService = async (userId) => {
   try {

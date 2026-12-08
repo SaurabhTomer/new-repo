@@ -16,12 +16,13 @@ const root = ReactDOM.createRoot(document.getElementById("root"));
 // enableBasicSecurity();
 
 root.render(
-  <BrowserRouter>
+  // <BrowserRouter>
+  <BrowserRouter basename="/lmsTest">
     <ConfirmationModalProvider>
       <ApiProvider>
         {/* Wrap with the Provider */}
         <App />
       </ApiProvider>
     </ConfirmationModalProvider>
-  </BrowserRouter>
+  </BrowserRouter>,
 );

@@ -20,7 +20,7 @@ const DiscussionCard = ({
   const [loading, setLoading] = useState(false);
   const [tooltip, setTooltip] = useState("");
   const [reposted, setReposted] = useState(
-    discussion.reposts?.some((r) => r.userId === user?.uniqueId) || false
+    discussion.reposts?.some((r) => r.userId === user?.uniqueId) || false,
   );
 
   const currentUserId = user?.uniqueId || user?.UserID;
@@ -72,7 +72,7 @@ const DiscussionCard = ({
         "discussion/like",
         "POST",
         { reference: discussion.DiscussionID, likes: newLikeState },
-        { "Content-Type": "application/json", "auth-token": userToken }
+        { "Content-Type": "application/json", "auth-token": userToken },
       );
 
       if (!res.success) throw new Error(res.message);
@@ -155,7 +155,9 @@ const DiscussionCard = ({
   };
 
   const handleComment = (e) => {
+    e.preventDefault();
     e.stopPropagation();
+
     openModal(discussion);
   };
 
@@ -167,7 +169,11 @@ const DiscussionCard = ({
   };
 
   return (
-    <div className="group bg-white border border-gray-200 rounded-xl p-6 shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
+    <div
+      onClick={() => openModal(discussion)}
+      className="group bg-white border border-gray-200 rounded-xl p-6 shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer"
+    >
+      {" "}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           {profilePic ? (
@@ -224,7 +230,6 @@ const DiscussionCard = ({
           </span>
         )}
       </div>
-
       <div className="mb-4">
         <h3 className="text-xl font-bold text-gray-900 mb-2 group-hover:text-DGXgreen">
           {discussion.Title}
@@ -236,7 +241,7 @@ const DiscussionCard = ({
               <div
                 dangerouslySetInnerHTML={{
                   __html: DOMPurify.sanitize(
-                    discussion.Content.slice(0, 500) + "..."
+                    discussion.Content.slice(0, 500) + "...",
                   ),
                 }}
               />
@@ -273,14 +278,13 @@ const DiscussionCard = ({
           />
         </div>
       )}
-
       {discussion.Tag && (
         <div className="flex flex-wrap gap-2 mb-3">
           {(typeof discussion.Tag === "string"
             ? discussion.Tag.split(",").filter(Boolean)
             : Array.isArray(discussion.Tag)
-            ? discussion.Tag
-            : []
+              ? discussion.Tag
+              : []
           ).map((tag, index) => {
             const cleaned = tag.trim();
             const formatted =
@@ -297,7 +301,6 @@ const DiscussionCard = ({
           })}
         </div>
       )}
-
       <div className="flex flex-wrap items-center justify-between pt-4 border-t border-gray-100 gap-4">
         <div className="flex flex-wrap items-center gap-4 sm:gap-6">
           <button
@@ -326,6 +329,7 @@ const DiscussionCard = ({
             </span>
           </button>
           <button
+            type="button"
             onClick={handleComment}
             className="flex items-center gap-2 text-gray-600 hover:text-DGXgreen"
           >
@@ -334,9 +338,9 @@ const DiscussionCard = ({
             </div>
             <span className="font-medium">{discussion.commentCount || 0}</span>
           </button>
-          <div className="relative flex items-center gap-2 group">
-            {/* Eye icon container */}
-            <div className="relative">
+          <div className="flex items-center gap-2">
+            {/* Eye icon + tooltip */}
+            <div className="relative group/eye">
               <div
                 className={`p-2 rounded-full transition-all ${
                   discussion.hasUserViewed
@@ -347,35 +351,24 @@ const DiscussionCard = ({
                 <FiEye className="w-5 h-5" />
               </div>
 
-              {/* Tooltip for icon */}
               {discussion.hasUserViewed && (
-                <div className="absolute -top-8 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded whitespace-nowrap opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 shadow-lg">
+                <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded whitespace-nowrap opacity-0 invisible group-hover/eye:opacity-100 group-hover/eye:visible transition-all duration-200 z-50 shadow-lg">
                   Viewed
-                  <div className="absolute -bottom-1 left-1/2 transform -translate-x-1/2 w-2 h-2 bg-gray-900 rotate-45"></div>
+                  <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-gray-900 rotate-45"></div>
                 </div>
               )}
             </div>
 
-            {/* View count */}
-            <div className="relative">
-              <span
-                className={`font-medium ${
-                  discussion.hasUserViewed
-                    ? "text-green-600 font-semibold"
-                    : "text-gray-500"
-                }`}
-              >
-                {discussion.viewCount || 0}
-              </span>
-
-              {/* Tooltip for count */}
-              {discussion.hasUserViewed && (
-                <div className="absolute -top-8 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded whitespace-nowrap opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 shadow-lg">
-                  You've viewed this
-                  <div className="absolute -bottom-1 left-1/2 transform -translate-x-1/2 w-2 h-2 bg-gray-900 rotate-45"></div>
-                </div>
-              )}
-            </div>
+            {/* View count — NO tooltip */}
+            <span
+              className={`font-medium ${
+                discussion.hasUserViewed
+                  ? "text-green-600 font-semibold"
+                  : "text-gray-500"
+              }`}
+            >
+              {discussion.viewCount || 0}
+            </span>
           </div>
 
           <div className="relative group">
@@ -388,8 +381,8 @@ const DiscussionCard = ({
                 reposted
                   ? "bg-gray-100 text-gray-400 cursor-not-allowed"
                   : !discussion.allowRepost
-                  ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                  : "bg-gray-100 text-gray-600 hover:bg-blue-50 hover:text-DGXblue"
+                    ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                    : "bg-gray-100 text-gray-600 hover:bg-blue-50 hover:text-DGXblue"
               }`}
             >
               {loading ? (
@@ -397,11 +390,10 @@ const DiscussionCard = ({
               ) : reposted ? (
                 <FiCheckCircle className="w-5 h-5 text-green-500" />
               ) : !discussion.allowRepost ? (
-                <img
-                  src="/Nrepost.png"
-                  alt="not allowed"
-                  className="w-5 h-5 opacity-80 group-hover:opacity-100"
-                />
+                <span className="relative inline-flex items-center justify-center">
+                  <FiRepeat className="w-5 h-5 opacity-60" />
+                  <span className="absolute w-6 h-0.5 bg-red-400 rounded rotate-45" />
+                </span>
               ) : (
                 <FiRepeat className="w-5 h-5" />
               )}

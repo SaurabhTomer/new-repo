@@ -23,10 +23,11 @@ import {
 } from "react-icons/fa";
 import images from "../../../public/images";
 import { motion, AnimatePresence } from "framer-motion";
-// import HeroModel from "./ChatBot";
-// import ChatBotModal from "./ChatBotModal";
+import HeroModel from "./ChatBot";
+import ChatBotModal from "./ChatBotModal";
 import Swal from "sweetalert2";
 import FinalAssessmentSection from "./FinalAssessmentSection";
+import Badges from "./Badges";
 
 const containerVariants = {
   hidden: { opacity: 0, y: 20 },
@@ -87,7 +88,7 @@ const SubModuleCardNative = () => {
   const [moduleName, setModuleName] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { fetchData, userToken } = useContext(ApiContext);
+  const { fetchData, userToken, user } = useContext(ApiContext);
   const [progressData, setProgressData] = useState(null);
   const totalClasses = progressData?.length || 0;
 
@@ -109,6 +110,9 @@ const SubModuleCardNative = () => {
   const [onBackShowSubModule, setOnBackShowSubModule] = useState(0);
   const totalHours = location.state?.totalHours;
   const totalMinutes = location.state?.totalMinutes;
+  const [showBadges, setShowBadges] = useState(
+    Boolean(location.state?.checkBadges),
+  );
 
   // console.log("WHAT IS HOURS", totalHours);
 
@@ -489,7 +493,7 @@ const SubModuleCardNative = () => {
     }
   };
 
-  const formatTime = (totalSeconds) => {
+  const formatTime = (totalSeconds, estimatedTime) => {
     if (!totalSeconds || totalSeconds === 0) return "Not started";
 
     const hours = Math.floor(totalSeconds / 3600);
@@ -505,13 +509,24 @@ const SubModuleCardNative = () => {
     }
   };
 
-  const getProgressPercentage = (totalSeconds) => {
-    const typicalSubModuleTime = 900;
-    const percentage = Math.min(
-      (totalSeconds / typicalSubModuleTime) * 100,
-      100,
-    );
-    return Math.round(percentage);
+  // const getProgressPercentage = (totalSeconds) => {
+  //   const typicalSubModuleTime = 900;
+  //   const percentage = Math.min(
+  //     (totalSeconds / typicalSubModuleTime) * 100,
+  //     100,
+  //   );
+  //   return Math.round(percentage);
+  // };
+
+  const getProgressPercentage = (totalSeconds, estimatedTime) => {
+    // estimatedTime comes in MINUTES, totalSeconds in SECONDS
+    const estimatedSeconds = Number(estimatedTime || 0) * 60;
+
+    if (estimatedSeconds <= 0) return 0;
+
+    const percentage = (Number(totalSeconds || 0) / estimatedSeconds) * 100;
+
+    return Math.min(Math.round(percentage), 100);
   };
 
   const isSubModuleCompleted = (subModuleId) => {
@@ -960,7 +975,25 @@ const SubModuleCardNative = () => {
               const avgRating = ratingData.avgRating || 0;
               const myRating = ratingData.myRating;
               const totalRatings = ratingData.totalRatings || 0;
-              const progressPercentage = getProgressPercentage(totalTimeSpent);
+              const progressItem = progressData?.find(
+                (item) =>
+                  String(item.SubModuleID) === String(subModule.SubModuleID),
+              );
+
+              // Progress = files completed / all files in the submodule, so
+              // time spent on a single file can no longer fill the bar.
+              const totalFileCount = Number(progressItem?.totalFileCount || 0);
+              const completedFileCount = Number(
+                progressItem?.completedFileCount || 0,
+              );
+
+              const progressPercentage =
+                totalFileCount > 0
+                  ? Math.min(
+                      Math.round((completedFileCount / totalFileCount) * 100),
+                      100,
+                    )
+                  : 0;
               const isRated =
                 ratingsLoaded && myRating !== null && myRating !== undefined;
 
@@ -1004,7 +1037,7 @@ const SubModuleCardNative = () => {
                       </div>
                     )}
                     {renderSubModuleImage(subModule)}
-                    {totalTimeSpent > 0 && (
+                    {(completedFileCount > 0 || totalTimeSpent > 0) && (
                       <div className="absolute bottom-0 left-0 right-0 px-3 pb-3">
                         <div className="flex items-center justify-between mb-1">
                           <span className="text-[11px] font-semibold text-white drop-shadow">
@@ -1297,9 +1330,9 @@ const SubModuleCardNative = () => {
         onClick={() => setIsChatOpen(true)}
         className="fixed bottom-6 right-6 z-50"
       >
-        {/* <div className="w-[120px] h-[120px] flex justify-center items-center">
+        <div className="w-[120px] h-[120px] flex justify-center items-center">
           <HeroModel />
-        </div> */}
+        </div>
       </button>
       <FinalAssessmentSection
         moduleId={moduleId}
@@ -1311,7 +1344,14 @@ const SubModuleCardNative = () => {
         eventType={eventType}
       />{" "}
       {/* 👇 Chat Modal */}
-      {/* <ChatBotModal isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} /> */}
+      <ChatBotModal isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} />
+      {showBadges && user && (
+        <Badges
+          user={user}
+          fetchData={fetchData}
+          onClose={() => setShowBadges(false)}
+        />
+      )}
     </div>
   );
 };

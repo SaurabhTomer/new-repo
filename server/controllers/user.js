@@ -310,13 +310,10 @@ export const passwordRecovery = async (req, res) => {
 
 export const resetPassword = async (req, res) => {
   try {
-    console.log("Request body:", req.body);
     console.log("Request headers:", req.headers);
 
     const { email, signature, password } = req.body;
     const SIGNATURE = process.env.SIGNATURE;
-    console.log("Extracted values:", { email, signature, password });
-    console.log("Env SIGNATURE:", SIGNATURE);
 
     // Validate required fields
     if (!email || !signature || !password) {
@@ -699,7 +696,7 @@ export const removeUserRole = async (req, res) => {
 
 export const getPagesByRole = async (req, res) => {
   try {
-    const roleId = req.user.isAdmin; // coming from auth middleware
+    const roleId = req.user.RoleID; // coming from auth middleware
 
     const pages = await UserService.getPagesByRoleService(roleId);
 
@@ -795,17 +792,59 @@ export const uploadUsersCsvController = async (req, res) => {
   }
 };
 
+// export const uploadCsvController = async (req, res) => {
+//   try {
+//     const filePath = req.file.path.replace(/\\/g, "/");
+//     console.log("req.user =>", req.user);
+//     const authUserId = req.body.authUserId;
+//     const fileName = req.body.fileName;
+
+//     const result = await UserService.uploadUsersCsvServiceV3(
+//       filePath,
+//       authUserId,
+//       fileName,
+//     );
+
+//     res.json(result);
+//   } catch (error) {
+//     res.status(500).json({
+//       success: false,
+//       message: error.message,
+//     });
+//   }
+// };
+
 export const uploadCsvController = async (req, res) => {
   try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "CSV file not received. Check the multer fileFilter and request headers.",
+      });
+    }
     const filePath = req.file.path.replace(/\\/g, "/");
-    console.log("req.user =>", req.user);
+
     const authUserId = req.body.authUserId;
     const fileName = req.body.fileName;
+    const roleId = req.body.roleId;
+    const sendWelcomeMail =
+      String(req.body.sendWelcomeMail).toLowerCase() === "true";
 
+    console.log("CSV UPLOAD:", {
+      filePath,
+      mimetype: req.file.mimetype,
+      size: req.file.size,
+      authUserId,
+      roleId,
+      sendWelcomeMail,
+    });
     const result = await UserService.uploadUsersCsvServiceV3(
       filePath,
       authUserId,
       fileName,
+      roleId,
+      sendWelcomeMail,
     );
 
     res.json(result);
@@ -813,6 +852,7 @@ export const uploadCsvController = async (req, res) => {
     res.status(500).json({
       success: false,
       message: error.message,
+      code: error.code,
     });
   }
 };
@@ -910,12 +950,19 @@ export const resendOtpController = async (req, res) => {
 // };
 
 export const autoLogin = async (req, res) => {
-  const { ds, mn, token } = req.body;
+  const { id, clgShrt, token } = req.query;
 
   let moduleId = null;
   let subModuleId = null;
 
   try {
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: "Token is required",
+      });
+    }
+
     const decoded = jwt.verify(token, process.env.AUTO_LOGIN_SECRET);
 
     moduleId = decoded.moduleId;
@@ -927,11 +974,10 @@ export const autoLogin = async (req, res) => {
     });
   }
 
-  // ✅ Decode StdID
-  const stdId = ds.substring(4);
+  // New URL format
+  const stdId = id.substring(4);
 
-  // ✅ Decode college short name
-  const encodedCollege = mn.substring(4);
+  const encodedCollege = clgShrt.substring(4);
 
   const decodeCollegeName = (asciiString) => {
     let result = "";
@@ -952,17 +998,14 @@ export const autoLogin = async (req, res) => {
 
   let ipAddress =
     req.headers["x-forwarded-for"] ||
-    req.connection.remoteAddress ||
-    req.socket.remoteAddress ||
-    (req.connection.socket ? req.connection.socket.remoteAddress : null);
+    req.connection?.remoteAddress ||
+    req.socket?.remoteAddress;
 
   ipAddress = ipAddress?.replace(/^::ffff:/, "") || "UNKNOWN";
 
   const deviceInfo = {
     userAgent: req.headers["user-agent"] || "AUTO_LOGIN",
-
     platform: req.headers["sec-ch-ua-platform"] || "AUTO_LOGIN",
-
     mobile: req.headers["sec-ch-ua-mobile"] || "AUTO_LOGIN",
   };
 
@@ -975,7 +1018,7 @@ export const autoLogin = async (req, res) => {
     subModuleId,
   );
 
-  res.status(result.status).json(result.response);
+  return res.status(result.status).json(result.response);
 };
 
 // export const resendOtpController = async (req, res) => {

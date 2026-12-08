@@ -14,6 +14,10 @@ const userModel = (sequelize, DataTypes) => {
         type: DataTypes.INTEGER,
         allowNull: true,
       },
+      UniversityID: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+      },
       MobileNumber: { type: DataTypes.STRING(15), allowNull: true },
       Category: { type: DataTypes.STRING(50), allowNull: true },
       Designation: { type: DataTypes.STRING(50), allowNull: true },
@@ -21,6 +25,11 @@ const userModel = (sequelize, DataTypes) => {
       ReferalNumber: { type: DataTypes.STRING(50), allowNull: true },
       ReferedBy: { type: DataTypes.INTEGER, allowNull: true },
       Password: { type: DataTypes.STRING(100), allowNull: true },
+      LastPasswordChangeDate: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+
       FlagPasswordChange: { type: DataTypes.INTEGER, allowNull: true },
       AuthAdd: { type: DataTypes.STRING(100), allowNull: true },
       AuthDel: { type: DataTypes.STRING(100), allowNull: true },
@@ -29,7 +38,12 @@ const userModel = (sequelize, DataTypes) => {
       AddOnDt: { type: DataTypes.DATE, allowNull: true },
       editOnDt: { type: DataTypes.DATE, allowNull: true },
       delStatus: { type: DataTypes.INTEGER, allowNull: true },
-      isAdmin: { type: DataTypes.INTEGER, allowNull: true },
+      isAdmin: {
+        type: DataTypes.TINYINT,
+        allowNull: false,
+        defaultValue: 0,
+      },
+      RoleID: { type: DataTypes.INTEGER, allowNull: true },
       ProfilePicture: { type: DataTypes.TEXT("long"), allowNull: true },
       UserDescription: { type: DataTypes.TEXT, allowNull: true },
       LastLoginDtTime: {

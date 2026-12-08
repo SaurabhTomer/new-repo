@@ -209,7 +209,7 @@ const SubModuleCard = () => {
 
       const quiz = res.data;
 
-      navigate("/quiz", {
+      navigate(`/quiz/${quiz.QuizID}`, {
         state: {
           quiz: {
             QuizID: quiz.QuizID,
@@ -445,9 +445,24 @@ const SubModuleCard = () => {
 
       console.log("Completion Response:", completionResponse.data);
 
-      const certificateItem = completionResponse.data.find(
-        (item) => item.certificatePath,
+      const completionData = Array.isArray(completionResponse?.data)
+        ? completionResponse.data
+        : [];
+
+      const certificateItem = completionData.find(
+        (item) => item?.certificatePath,
       );
+
+      console.log("Certificate Item:", certificateItem);
+
+      if (certificateItem?.certificatePath) {
+        console.log(
+          "Setting certificate path:",
+          certificateItem.certificatePath,
+        );
+
+        setCertificatePath(certificateItem.certificatePath);
+      }
 
       console.log("Certificate Item:", certificateItem);
 
@@ -625,11 +640,7 @@ const SubModuleCard = () => {
   );
 
   const handleBack = () => {
-    if (onBackShowSubModule === 1) {
-      navigate(`/module/${btoa(moduleId)}`);
-    } else {
-      navigate("/LearningPathNative");
-    }
+    navigate("/LearningPathNative");
   };
   const roadmapMilestones = sortedSubModules.map((sm, i) => {
     const palette = MILESTONE_PALETTE[i % MILESTONE_PALETTE.length];
